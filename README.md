@@ -1,47 +1,512 @@
-# EDS × LINE OA — บอทค้นหนังสือหอสมุด มธ.
+# EDS × LINE OA — บอทค้นหนังสือหอสมุด มธ. (v0.5.0)
 
-บอท LINE Official Account ที่รับคำค้นจากผู้ใช้ แล้วค้นผ่าน **EBSCO Discovery Service (EDS) API** ตอบกลับเป็นการ์ดหนังสือ (Flex Message) พร้อมเลขหมู่ ที่อยู่ และลิงก์เข้า EDS ผ่าน OpenAthens ของ มธ.
+บอท LINE Official Account รับข้อความจากผู้ใช้ → ค้นผ่าน **EBSCO Discovery Service (EDS) API** → ตอบกลับเป็นการ์ด (Flex Message) พร้อมเลขหมู่ ที่อยู่ และลิงก์ที่เข้าผ่าน OpenAthens ของ มธ.
 
-- ค้นได้ 4 แหล่ง: หนังสือในห้องสมุด · คลังดิจิทัล TUDC · บทความวิชาการ · ทุกแหล่ง
-- ค้นได้ตามช่อง: คำสำคัญ · ชื่อเรื่อง · ผู้แต่ง · หัวเรื่อง · หมวดเลขหมู่ · Call No. · ISBN
-- ตัดคำภาษาพูด ("หาหนังสือ…ไหมครับ") แก้คำสะกดผิด และค้นต่อแบบตรงบางคำเมื่อไม่พบ
+เอกสารนี้เป็นสเปกของเวอร์ชัน **0.5.0** ที่ทดสอบกับ LINE OA จริงแล้ว (14 ธ.ค. 2569) ทุกตัวอย่างในเอกสารมาจากข้อมูลจริงของหอสมุด มธ.
 
-สถานะ: ต้นแบบ (prototype) ทดสอบเชื่อมต่อจริงกับ LINE OA ผ่าน Vercel แล้ว — เวอร์ชัน 0.5.0 (14 ธ.ค. 2569)
-
-## เอกสาร
-
-| ไฟล์ | เนื้อหา |
+| สารบัญ | |
 |---|---|
-| [docs/SEARCH-MODES.md](docs/SEARCH-MODES.md) | วิธีใช้งาน: รูปแบบคำค้น แหล่งที่ค้น ปุ่มในการ์ด ตัวอย่างข้อความ |
-| [docs/EDS-API.md](docs/EDS-API.md) | การเรียก EDS API: ขั้นตอน, พารามิเตอร์, ตัวกรอง, ฟิลด์ที่ใช้จาก response, ลิงก์, error |
-| [docs/SETUP.md](docs/SETUP.md) | ตั้งค่า LINE OA, ตัวแปร environment, deploy บน Vercel, ทดสอบ |
-| [docs/TEST-RESULTS.md](docs/TEST-RESULTS.md) | ผลทดสอบจริง ข้อสังเกต และประวัติเวอร์ชัน |
+| [1. ภาพรวมการทำงาน](#1-ภาพรวมการทำงาน) | ลำดับตั้งแต่ผู้ใช้พิมพ์จนได้การ์ด |
+| [2. โหมดการค้นหา (Search mode)](#2-โหมดการค้นหา-search-mode) | ผู้ใช้พิมพ์อะไร → ค้นแบบไหน → ส่งอะไรให้ EDS |
+| [3. การเรียก EDS API](#3-การเรียก-eds-api) | URL และพารามิเตอร์จริงของแต่ละโหมด |
+| [4. การดึงข้อมูลจากผลค้น](#4-การดึงข้อมูลจากผลค้น) | JSON path → ข้อมูลบนการ์ด พร้อมตัวอย่างจริง |
+| [5. การแสดงผลใน LINE](#5-การแสดงผลใน-line) | ข้อความ การ์ด 3 แบบ การ์ดดูเพิ่มเติม ปุ่มลัด |
+| [6. การสร้างลิงก์](#6-การสร้างลิงก์) | สูตรและตัวอย่างลิงก์ทุกปุ่ม |
+| [7. ตัวอย่างครบวงจร](#7-ตัวอย่างครบวงจร) | ข้อความจริง → ผลจริง |
+| [8. ตั้งค่าและ deploy](#8-ตั้งค่าและ-deploy) | ตัวแปร environment |
+| [9. ข้อจำกัดที่รู้แล้ว](#9-ข้อจำกัดที่รู้แล้ว) | |
 
-## โครงสร้าง
+เอกสารละเอียดเพิ่มเติม: [docs/SEARCH-MODES.md](docs/SEARCH-MODES.md) · [docs/EDS-API.md](docs/EDS-API.md) · [docs/SETUP.md](docs/SETUP.md) · [docs/TEST-RESULTS.md](docs/TEST-RESULTS.md)
+
+---
+
+## 1. ภาพรวมการทำงาน
+
+```
+ผู้ใช้พิมพ์ใน LINE
+   │
+   ▼
+LINE Platform ──POST /api/webhook (+ X-Line-Signature)──► บอท (Vercel / server)
+                                                            │
+   1. ตรวจลายเซ็น HMAC-SHA256 ด้วย Channel secret (ผิด → 401)
+   2. เลือกแหล่งที่ค้น (scope)          detectScope()
+   3. ล้างคำภาษาพูด                      cleanQuery()
+   4. คำสั่ง "วิธีค้น" → ตอบข้อความช่วยเหลือ แล้วจบ
+   5. เลือกรูปแบบการค้น ตามลำดับ:
+        5.1 ค้นตามช่อง (ชื่อเรื่อง/ผู้แต่ง/หัวเรื่อง/คำสำคัญ/ISBN)   parseField()
+        5.2 ค้นตามหมวดเลขหมู่ / Call No. (เฉพาะแหล่งหนังสือ)       detectCallNo()
+        5.3 ค้นด้วยคำสำคัญ (ค่าเริ่มต้น)
+   6. เรียก EDS API  (UIDAuth → CreateSession → Search)  — token ถูก cache ไว้ใช้ซ้ำ
+   7. ไม่พบ → แก้คำสะกด → ใช้คำแนะนำ EDS → ค้นแบบตรงบางคำ
+   8. ดึงข้อมูลแต่ละระเบียน ตัดซ้ำ เหลือสูงสุด 10 รายการ
+   9. สร้างข้อความสรุป + Flex carousel (10 การ์ด + การ์ดดูเพิ่มเติม) + ปุ่มลัดสลับแหล่ง
+                                                            │
+LINE Platform ◄──POST https://api.line.me/v2/bot/message/reply──┘
+```
+
+โค้ดทั้งหมดอยู่ใน [`line-bot/lib.js`](line-bot/lib.js) ไม่มี dependency ภายนอก (Node.js 18+)
+
+---
+
+## 2. โหมดการค้นหา (Search mode)
+
+ทุกข้อความผ่าน 3 ขั้น: **แหล่งที่ค้น → ล้างคำ → รูปแบบการค้น** แต่ละขั้นเป็นอิสระต่อกัน ใช้ร่วมกันได้ เช่น `TUDC: ผู้แต่ง ภัทร` = ค้นช่องผู้แต่งในแหล่ง TUDC
+
+### 2.1 แหล่งที่ค้น (scope)
+
+| scope | แหล่ง | ผู้ใช้พิมพ์ (ตรวจตามลำดับ) | limiter ที่ส่ง EDS |
+|---|---|---|---|
+| `book` | 📚 หนังสือในห้องสมุด (TULIP) — **ค่าเริ่มต้น** | ขึ้นต้น `หนังสือ:` / `book:` หรือไม่ระบุอะไร | `FC:y` (Catalog Only) |
+| `tudc` | 🗂 คลังดิจิทัล TUDC | ขึ้นต้น `TUDC` / `คลังดิจิทัล` / `digital collection` หรือมีคำ `วิทยานิพนธ์` `สารนิพนธ์` `ดุษฎีนิพนธ์` | `FC1:y` (Institutional Repository Only) |
+| `article` | 📄 บทความวิชาการ | ขึ้นต้น `บทความ:` / `article:` / `journal:` / `วารสาร:` หรือมีคำ `บทความ` `วารสาร` `งานวิจัย` | `RV:y` (Peer Reviewed) |
+| `all` | 🔎 ทุกแหล่ง | ขึ้นต้น `ทั้งหมด` / `ฐานข้อมูล` / `all` / `database` หรือมีคำ `ฐานข้อมูล` | ไม่ส่ง limiter |
+
+กติกา:
+- คำนำต้องตามด้วย `:` หรือเว้นวรรค — `all: AI` = ทุกแหล่ง แต่ `allergy` = คำค้นธรรมดา
+- คำนำแหล่งถูกตัดออกก่อนค้น — `TUDC การตลาดดิจิทัล` ค้นคำว่า `การตลาดดิจิทัล`
+- ผลค้นทุกครั้งมีปุ่มลัดให้สลับแหล่งด้วยคำค้นเดิม (ดูข้อ 5.5)
+
+### 2.2 ล้างคำภาษาพูด (`cleanQuery`)
+
+EDS ค้นแบบ "ต้องเจอทุกคำ" ถ้าไม่ตัดคำพูดออก จะไม่พบผล (เช่น `หาหนังสือ ai` ได้ 0 แต่ `ai` ได้ 1,434)
+
+ตัดซ้ำจนไม่มีอะไรเปลี่ยน:
+
+| ตำแหน่ง | คำที่ตัด | เงื่อนไข |
+|---|---|---|
+| ต้นข้อความ | `ช่วย` `ค้นหา` `ค้น` `หา` `ขอ` `อยากได้` `อยากหา` `มี` | เมื่อตามด้วยคำนามในแถวล่าง |
+| ต้นข้อความ | `ค้นหา` `ค้น` `หา` `ขอ` `อยากได้` `อยากหา` `ต้องการ` | เมื่อตามด้วยช่องว่าง |
+| ต้นข้อความ | `(ที่/ใน) หอสมุด/ห้องสมุด (มี/ของ)` | |
+| ต้นข้อความ | `มี` | เมื่อตามด้วยช่องว่าง |
+| ต้นข้อความ | `หนังสือ` `บทความ` `e-book` `อีบุ๊ก` `ตำรา` `วิทยานิพนธ์` `งานวิจัย` + `เรื่อง/เกี่ยวกับ/ด้าน/ของ/หมวด` | |
+| ท้ายข้อความ | `ไหม` `มั้ย` `บ้าง` `หน่อย` `ให้หน่อย` `ครับ` `ค่ะ` `คะ` `นะ` `จ้า` `ที` และ `?` `!` | |
+
+| ผู้ใช้พิมพ์ | หลังล้างคำ |
+|---|---|
+| หาหนังสือ ai | `ai` |
+| มีหนังสือเรื่องการตลาดดิจิทัลไหมครับ | `การตลาดดิจิทัล` |
+| ช่วยหาบทความเรื่อง ESG ให้หน่อยครับ | `ESG` (scope = article) |
+| ที่หอสมุดมี นวไหม | `นว` |
+| ห้องสมุดมีหนังสือหมวด นว ไหม | `นว` |
+| หาดใหญ่ / มีเดียศึกษา | ไม่ตัด (ไม่มีช่องว่างตามหลัง `หา` / `มี`) |
+
+คำสั่งพิเศษ: `วิธีค้น` `วิธีใช้` `ช่วยเหลือ` `help` `?` → ตอบข้อความสรุปวิธีค้น
+
+### 2.3 รูปแบบการค้น (ตรวจตามลำดับ ข้อแรกที่ตรงจะถูกใช้)
+
+#### ① ค้นตามช่อง (`parseField`)
+
+| ผู้ใช้พิมพ์ (คำนำ) | ช่อง | query ที่ส่ง EDS |
+|---|---|---|
+| `ชื่อเรื่อง` `ชื่อหนังสือ` `title` `ti` | ชื่อเรื่อง | `TI <คำค้น>` |
+| `ผู้แต่ง` `ชื่อผู้แต่ง` `ผู้เขียน` `author` `au` | ผู้แต่ง | `AU <คำค้น>` |
+| `หัวเรื่อง` `subject` `su` | หัวเรื่อง | `SU <คำค้น>` |
+| `คำสำคัญ` `keyword` `kw` | ทุกช่อง | `TX <คำค้น>` |
+| `isbn` หรือพิมพ์เลข 10/13 หลักเฉย ๆ (มีขีดได้) | ISBN (ตัดขีด/ช่องว่างออก) | `IB 9786161849092` |
+
+คำนำภาษาไทยไม่ต้องเว้นวรรค (`ผู้แต่งว.วินิจฉัยกุล` ได้) คำนำอังกฤษต้องเว้นวรรคหรือมี `:`
+
+#### ② ค้นตามหมวดเลขหมู่ / Call No. (`detectCallNo`) — เฉพาะ scope `book`
+
+| ผู้ใช้พิมพ์ | ตีความเป็น | ตัวอย่าง |
+|---|---|---|
+| นำด้วย `หมวด` `หมวดหมู่` `เลขหมู่` `call no` `callno` `cn` | หมวด (บังคับ) | `หมวด นว`, `หมวด Q` |
+| อักษรไทยล้วน 1–3 ตัว | หมวดไทย | `นว`, `กต` |
+| อักษรอังกฤษพิมพ์ใหญ่ 1–3 ตัว + ตัวเลข | หมวด LC | `QA76`, `HF5415.1265` |
+| หมวด + `.` + อักษร + ตัวเลข | Call No. เต็ม | `นว .ม736`, `QA76.73 .P98` |
+| อักษรอังกฤษล้วน (AI, ESG, HR) | **ไม่ใช่หมวด** → ค้นเป็นคำสำคัญ | |
+| `ว.วินิจฉัยกุล` | **ไม่ใช่หมวด** (หลังจุดไม่ใช่ อักษร+ตัวเลข) | |
+
+ขั้นตอน (EDS ไม่มีช่องค้นเลขหมู่ ต้องค้นแล้วกรองเอง):
+
+1. แปลงหมวดเป็นคำค้น: ถ้ามีใน `CALLNO_QUERY_MAP` ใช้ค่านั้น (ค่าเริ่มต้น `นว` → `SU นวนิยาย`) ไม่มีก็ใช้รหัสตรง ๆ (`กต`, `QA76`)
+2. เรียก Search หน้าละ 100 ระเบียน สูงสุด 3 หน้า (`CALLNO_MAX_PAGES`) หยุดเมื่อได้ครบ 10
+3. เก็บเฉพาะระเบียนที่ `ShelfLocator` ขึ้นต้นด้วยรหัส:
+   - หมวดลงท้ายด้วยตัวอักษร (`นว`, `Q`) → ตามด้วยช่องว่าง จุด หรือตัวเลข: `นว .ม736` ✓ `นวก 1` ✗ `Q335` ✓ `QA76` ✗
+   - หมวดลงท้ายด้วยตัวเลข (`QA76`) → ตามด้วยช่องว่างหรือจุด: `QA76 .C27` ✓ `QA76.73` ✓ `QA765` ✗
+   - Call No. เต็ม → เทียบแบบไม่สนช่องว่าง/ตัวพิมพ์: `นว .ม736` ตรงกับ `นว .ม736น65อ43 2555`
+4. ไม่พบเลย และไม่ได้พิมพ์ `หมวด` นำ → กลับไปค้นแบบ ③
+
+#### ③ ค้นด้วยคำสำคัญ (ค่าเริ่มต้น)
+
+ส่งคำค้นตรง ๆ (EDS ค้นทุกช่อง)
+
+#### เมื่อ ① หรือ ③ ไม่พบผล (`searchWithFallback`)
+
+| ลำดับ | ทำอะไร | ข้อความที่บอทแจ้งผู้ใช้ |
+|---|---|---|
+| ก่อนค้น | แก้คำสะกดผิดบ่อยจาก `TYPO_MAP` (กาตูน→การ์ตูน, การตูน→การ์ตูน, ecomonic/econimic→economic, managment→management, marketting→marketing, psycology→psychology, อีบุ้ค→อีบุ๊ก) | `แก้คำสะกดเป็น "macro economic"` |
+| 1 | ค้นพร้อม `autocorrect=y&autosuggest=y` ถ้า EDS ส่ง `AutoCorrectedTerms` กลับมา ใช้คำนั้น | `ค้นหาแทนด้วย "…"` |
+| 2 | ไม่พบ + EDS ส่ง `AutoSuggestedTerms` → ค้นใหม่ด้วยคำแนะนำ | `ไม่พบ "…" แสดงผลของ "…" แทน` |
+| 3 | ยังไม่พบ + คำค้นมีหลายคำ → ค้นใหม่ `searchmode=any` | `ไม่พบผลที่ตรงทุกคำของ "…" แสดงผลที่ตรงบางคำ` |
+| 4 | ยังไม่พบ | ข้อความไม่พบ + ปุ่มลัดแหล่งอื่น |
+
+---
+
+## 3. การเรียก EDS API
+
+Base URL `https://eds-api.ebscohost.com` · ทุกคำขอส่ง `Accept: application/json`
+
+### 3.1 ยืนยันตัวตน (ครั้งแรก / เมื่อ token หมดอายุ)
+
+```http
+POST /authservice/rest/uidauth
+Content-Type: application/json
+
+{"UserId":"<EDS_USER_ID>","Password":"<EDS_PASSWORD>","InterfaceId":"line-oa-bot"}
+```
+→ `{"AuthToken":"…","AuthTimeout":"1800"}` บอทเก็บไว้ 1,740 วินาที (เผื่อ 60)
+
+```http
+GET /edsapi/rest/CreateSession?profile=<EDS_PROFILE>&guest=n
+x-authenticationToken: <AuthToken>
+```
+→ `{"SessionToken":"…"}`
+
+### 3.2 Search — พารามิเตอร์ที่ใช้ทุกครั้ง
+
+```http
+GET /edsapi/rest/Search?query=<q>&resultsperpage=<n>&pagenumber=<p>&view=brief&includefacets=n
+    &highlight=n&searchmode=<all|any>&autosuggest=<y|n>&autocorrect=<y|n>[&limiter=<limiter>]
+x-authenticationToken: <AuthToken>
+x-sessionToken: <SessionToken>
+```
+
+`view=brief` ให้ Holdings (เลขหมู่/ที่อยู่) มาด้วย จึง **ไม่ต้องเรียก Retrieve** — 1 ข้อความ = Search 1 ครั้ง (ค้นหมวด 1–3 ครั้ง)
+
+### 3.3 คำขอจริงของแต่ละโหมด
+
+| ผู้ใช้พิมพ์ | query | resultsperpage | searchmode | autocorrect | limiter |
+|---|---|---|---|---|---|
+| `การตลาดดิจิทัล` | `การตลาดดิจิทัล` | 20 | all | y | `FC:y` |
+| `ผู้แต่ง ว.วินิจฉัยกุล` | `AU ว.วินิจฉัยกุล` | 20 | all | y | `FC:y` |
+| `9786161849092` | `IB 9786161849092` | 20 | all | y | `FC:y` |
+| `หาหนังสือ กต` | `กต` (หน้า 1, 2, 3 จนครบ) | 100 | all | n | `FC:y` |
+| `หมวด นว` | `SU นวนิยาย` | 100 | all | n | `FC:y` |
+| `TUDC การตลาดดิจิทัล` | `การตลาดดิจิทัล` | 20 | all | y | `FC1:y` |
+| `บทความ: digital marketing` | `digital marketing` | 20 | all | y | `RV:y` |
+| `ทั้งหมด: AI` | `AI` | 20 | all | y | (ไม่ส่ง) |
+| `หนังสือกาตูน yourname` → ไม่พบ | `การ์ตูน yourname` | 20 | **any** | n | `FC:y` |
+
+`resultsperpage` = 2 × `MAX_RESULTS` เพื่อเผื่อระเบียนซ้ำ
+
+### 3.4 การจัดการ error
+
+| ErrorNumber | ความหมาย | บอททำอะไร |
+|---|---|---|
+| 104, 105 | Auth token ไม่ถูกต้อง/ไม่มี | ขอ token ใหม่ ลองซ้ำ 1 ครั้ง |
+| 108, 109, 113 | Session token ไม่มี/ไม่ถูกต้อง/หมดอายุ | ขอ token ใหม่ ลองซ้ำ 1 ครั้ง |
+| อื่น ๆ | | ตอบผู้ใช้ "ขออภัย ระบบค้นหาขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง" + log |
+
+---
+
+## 4. การดึงข้อมูลจากผลค้น
+
+### 4.1 ตารางจับคู่ JSON → ข้อมูลบนการ์ด
+
+ทุกระเบียนอยู่ใน `SearchResult.Data.Records[]` จำนวนทั้งหมดอยู่ที่ `SearchResult.Statistics.TotalHits`
+
+| ข้อมูล | JSON path | การล้างข้อมูล | ใช้กับการ์ด |
+|---|---|---|---|
+| ชื่อเรื่อง | `Items[Name="Title"].Data` | ถอด HTML entity → ตัดทุกอย่างหลัง `<br />` (บรรทัดถอดอักษรโรมัน) → ลบแท็ก → ตัดที่ 120 ตัวอักษร | ทุกแบบ |
+| ผู้แต่ง | `Items[Name="Author"].Data` | ลบ `<relatesTo>…</relatesTo>` → ตัดหลัง `<br />` → ลบแท็ก `<searchLink>` → ตัดที่ 60 ตัว | ทุกแบบ |
+| ปี | `RecordInfo.BibRecord.BibRelationships.IsPartOfRelationships[0].BibEntity.Dates[0].Y` | ปี ค.ศ. | ทุกแบบ |
+| เลขหมู่ | `Holdings[0].HoldingSimple.CopyInformationList[0].ShelfLocator` | | หนังสือ |
+| ที่อยู่ | `Holdings[0].HoldingSimple.CopyInformationList[0].Sublocation` (ไม่มี → `Header.DbLabel`) | | หนังสือ |
+| ประเภท | `Header.PubType` | | ป้ายบนการ์ด |
+| ฐานข้อมูล | `Header.DbId`, `Header.DbLabel` | `cat09466a` = TULIP, `ir01518a` = TUDC | เลือกแบบการ์ด |
+| เลขระเบียน | `Header.An` | | ลิงก์ TUDC, ตัดซ้ำ |
+| วารสาร | `IsPartOfRelationships[0].BibEntity.Titles[0].TitleFull` | ใช้เมื่อ PubType ≠ Book | บทความ |
+| DOI | `RecordInfo.BibRecord.BibEntity.Identifiers[Type="doi"].Value` | | บทความ |
+| ฉบับเต็มใน EBSCO | `FullText.Text.Availability == "1"` | | บทความ |
+| ลิงก์ | `PLink` | เติม custid/authtype (ข้อ 6.1) | ทุกแบบ |
+
+**ตัดระเบียนซ้ำ** ด้วย `ชื่อเรื่อง|ปี|เลขหมู่` — EDS มีระเบียนเดียวกันหลาย AN จริง เช่น `tur.000000939339` และ `tur.000000939342`
+
+**เลือกแบบการ์ด**: มี AN แบบ `tldc.<เลข>` จาก `ir01518a` → การ์ด TUDC · ไม่ใช่ `cat09466a` และมีชื่อวารสาร → การ์ดบทความ · อื่น ๆ → การ์ดหนังสือ
+
+### 4.2 ตัวอย่างจริง: หนังสือ (ค้น `การตลาดดิจิทัล`, scope book)
+
+ข้อมูลจาก EDS (ตัดย่อ):
+
+```json
+{
+  "Header": { "DbId": "cat09466a", "DbLabel": "TU resource (TULIP)", "An": "tur.000000939339", "PubType": "Book" },
+  "PLink": "https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000939339",
+  "Items": [
+    { "Name": "Title", "Data": "Digital marketing unlocked ปลดล็อกการตลาดดิจิทัล / ศิริพงศ์ เตียวพิพิธพร.&lt;br /&gt;Digital marketing unlocked plot lo̜k kāntalāt dičhithan / Siriphong Tīaophiphitphō̜n." },
+    { "Name": "Author", "Data": "&lt;searchLink fieldCode=&quot;AR&quot; …&gt;ศิริพงศ์ เตียวพิพิธพร&lt;/searchLink&gt;&lt;br /&gt;…Siripong Teopipithporn…" }
+  ],
+  "RecordInfo": { "BibRecord": { "BibRelationships": { "IsPartOfRelationships": [ { "BibEntity": { "Dates": [ { "Y": "2022" } ] } } ] } } },
+  "Holdings": [ { "HoldingSimple": { "CopyInformationList": [ { "Sublocation": "TU Library", "ShelfLocator": "HF5415.1265 .ศ645 2565" } ] } } ]
+}
+```
+
+ผลหลังดึงข้อมูล:
+
+| ช่องบนการ์ด | ค่า |
+|---|---|
+| ป้าย | Book |
+| ชื่อเรื่อง | Digital marketing unlocked ปลดล็อกการตลาดดิจิทัล / ศิริพงศ์ เตียวพิพิธพร. |
+| ผู้แต่ง | ศิริพงศ์ เตียวพิพิธพร |
+| ปีพิมพ์ | 2022 |
+| เลขหมู่ | HF5415.1265 .ศ645 2565 |
+| ที่อยู่ | TU Library |
+| ปุ่มดูรายละเอียด | `https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000939339&custid=s4775581&authtype=shib` |
+
+### 4.3 ตัวอย่างจริง: TUDC (ค้น `TUDC การตลาดดิจิทัล`)
+
+| ข้อมูลจาก EDS | ค่า |
+|---|---|
+| `Header.DbId` / `Header.An` | `ir01518a` / `tldc.341085` |
+| Title | การศึกษาการใช้แนวคิดความกลัวที่จะพลาด (FoMO) ในการทำการตลาดดิจิทัล: กรณีศึกษาเชิงเปรียบเทียบ… |
+| Author | เตชสิทธิ์ ศิรสิทธิ์พงศ์พล |
+| ปี | 2025 |
+| ลิงก์ฉบับเต็ม (สร้างจาก AN) | `https://digital.library.tu.ac.th/tu_dc/frontend/Info/item/dc:341085` |
+
+ลิงก์ฉบับเต็มตรงกับ `Items[Name="URL"]` (Access URL) ในระเบียนเต็มจาก Retrieve — บอทสร้างจาก AN เองจึงไม่ต้องเรียก Retrieve
+
+### 4.4 ตัวอย่างจริง: บทความ (ค้น `บทความ: digital marketing`)
+
+| ข้อมูลจาก EDS | ค่า |
+|---|---|
+| `Header.DbId` / `DbLabel` / `An` / `PubType` | `eoh` / EconLit with Full Text / `EP197282176` / Academic Journal |
+| Title | Enhancing Digital Marketing Performance of Small Agro-Processing Enterprises: The Role of Absorptive Capacity, Branding Capability, and Brand Orientation. |
+| Author (ดิบ) | `…Mensah, Isaac…<relatesTo>1</relatesTo>; …Narh, Linda…<relatesTo>2</relatesTo>` |
+| Author (หลังล้าง) | Mensah, Isaac; Narh, Linda |
+| ปี | 2026 |
+| วารสาร | Journal of African Business |
+| DOI | `10.1080/15228916.2025.2540698` |
+| `FullText.Text.Availability` | `1` → "มีใน EBSCO" |
+
+---
+
+## 5. การแสดงผลใน LINE
+
+ทุกการค้นตอบกลับ **2 ข้อความ** ใน Reply API ครั้งเดียว (ไม่พบ = 1 ข้อความ)
+
+### 5.1 ข้อความแรก (สรุปผล)
+
+| กรณี | รูปแบบ | ตัวอย่างจริง |
+|---|---|---|
+| คำสำคัญ | `[<แหล่ง>] พบ <TotalHits> รายการสำหรับ "<คำค้น>" แสดง <n> รายการแรก` | `[หนังสือ] พบ 38 รายการสำหรับ "การตลาดดิจิทัล" แสดง 10 รายการแรก` |
+| ค้นตามช่อง | `[<แหล่ง>] พบ … สำหรับ <ช่อง> "<คำค้น>" …` | `[หนังสือ] พบ … สำหรับ ผู้แต่ง "ว.วินิจฉัยกุล" แสดง 10 รายการแรก` |
+| หมวดเลขหมู่ | `หนังสือในหมวดเลขหมู่ "<รหัส>" <n> รายการ` | `หนังสือในหมวดเลขหมู่ "กต" 10 รายการ` |
+| มีการแก้คำ | บรรทัดแจ้งเพิ่มด้านบน (ข้อ 2.3) | `แก้คำสะกดเป็น "macro economic"` ↵ `[หนังสือ] พบ …` |
+| ไม่พบ | `ไม่พบ<แหล่ง>สำหรับ <คำค้น> ลองค้นในแหล่งอื่นด้านล่าง หรือพิมพ์ "วิธีค้น"` | `ไม่พบหนังสือสำหรับ "qwxzv123" ลองค้นในแหล่งอื่นด้านล่าง หรือพิมพ์ "วิธีค้น"` |
+
+### 5.2 ข้อความที่สอง (Flex carousel)
+
+- การ์ดผลค้นสูงสุด 10 ใบ (`MAX_RESULTS`) + การ์ด "ดูผลทั้งหมด" 1 ใบ (LINE รับได้สูงสุด 12 ใบ)
+- `altText` = `ผลค้นหา: <คำค้น>` (แสดงในการแจ้งเตือน)
+- การ์ดขนาด `kilo` · ชื่อเรื่องแสดงไม่เกิน 4 บรรทัด
+
+### 5.3 การ์ด 3 แบบ
+
+| | 📚 หนังสือ | 🗂 TUDC | 📄 บทความ |
+|---|---|---|---|
+| ป้ายบนสุด | `Book` | `TUDC · Book` | `Academic Journal` |
+| แถวข้อมูล | ผู้แต่ง · ปีพิมพ์ · เลขหมู่ · ที่อยู่ | ผู้แต่ง · ปี · แหล่ง (TU Digital Collections) | ผู้แต่ง · ปี · วารสาร · ฐานข้อมูล · ฉบับเต็ม (`มีใน EBSCO` / `ตรวจสอบในหน้ารายละเอียด`) |
+| ปุ่มหลัก (แดง) | ดูรายละเอียด → EDS | เปิดฉบับเต็ม (TUDC) → digital.library.tu.ac.th | ดูรายละเอียด → EDS |
+| ปุ่มรอง (เทา) | — | ดูใน EDS | DOI → doi.org (เมื่อมี DOI) |
+
+ค่าว่างแสดงเป็น `-`
+
+ตัวอย่าง Flex JSON ของการ์ดหนังสือ (สร้างจากโค้ด v0.5.0 ด้วยข้อมูลในข้อ 4.2):
+
+```json
+{
+  "type": "bubble", "size": "kilo",
+  "body": { "type": "box", "layout": "vertical", "spacing": "sm", "contents": [
+    { "type": "text", "text": "Book", "size": "xxs", "color": "#B8860B", "weight": "bold" },
+    { "type": "text", "text": "Digital marketing unlocked ปลดล็อกการตลาดดิจิทัล / ศิริพงศ์ เตียวพิพิธพร.", "weight": "bold", "size": "sm", "wrap": true, "maxLines": 4 },
+    { "type": "box", "layout": "baseline", "spacing": "sm", "contents": [
+      { "type": "text", "text": "ผู้แต่ง", "size": "xs", "color": "#8C8C8C", "flex": 2 },
+      { "type": "text", "text": "ศิริพงศ์ เตียวพิพิธพร", "size": "xs", "color": "#333333", "flex": 5, "wrap": true } ] },
+    { "type": "box", "layout": "baseline", "spacing": "sm", "contents": [
+      { "type": "text", "text": "ปีพิมพ์", "size": "xs", "color": "#8C8C8C", "flex": 2 },
+      { "type": "text", "text": "2022", "size": "xs", "color": "#333333", "flex": 5, "wrap": true } ] },
+    { "type": "box", "layout": "baseline", "spacing": "sm", "contents": [
+      { "type": "text", "text": "เลขหมู่", "size": "xs", "color": "#8C8C8C", "flex": 2 },
+      { "type": "text", "text": "HF5415.1265 .ศ645 2565", "size": "xs", "color": "#333333", "flex": 5, "wrap": true } ] },
+    { "type": "box", "layout": "baseline", "spacing": "sm", "contents": [
+      { "type": "text", "text": "ที่อยู่", "size": "xs", "color": "#8C8C8C", "flex": 2 },
+      { "type": "text", "text": "TU Library", "size": "xs", "color": "#333333", "flex": 5, "wrap": true } ] }
+  ] },
+  "footer": { "type": "box", "layout": "vertical", "spacing": "sm", "contents": [
+    { "type": "button", "style": "primary", "height": "sm", "color": "#8B0000",
+      "action": { "type": "uri", "label": "ดูรายละเอียด",
+        "uri": "https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000939339&custid=s4775581&authtype=shib" } } ] }
+}
+```
+
+ดูหน้าตาได้โดยวาง JSON นี้ใน [LINE Flex Message Simulator](https://developers.line.biz/flex-simulator/)
+
+### 5.4 การ์ดสุดท้าย "ดูผลทั้งหมด"
+
+| แถว | ข้อความ |
+|---|---|
+| หัว | ดูผลทั้งหมด |
+| คำค้น | `"การตลาดดิจิทัล"` / `ผู้แต่ง "ว.วินิจฉัยกุล"` / `หมวดเลขหมู่ "กต"` |
+| คำอธิบาย | เปิดหน้าค้นหารวมของห้องสมุด (EDS) |
+| ปุ่ม | ดูเพิ่มเติม → ลิงก์ในข้อ 6.4 |
+
+### 5.5 ปุ่มลัดสลับแหล่ง (Quick Reply)
+
+ติดกับข้อความสุดท้าย แสดงแหล่งที่ยังไม่ได้ค้น 3 ปุ่ม กดแล้ว LINE ส่งข้อความในคอลัมน์ขวาเหมือนผู้ใช้พิมพ์เอง บอทจึงไม่ต้องจำสถานะ (ไม่มีในการค้นหมวดเลขหมู่)
+
+| ปุ่ม | ข้อความที่ส่ง (ตัวอย่างคำค้น "การตลาดดิจิทัล") |
+|---|---|
+| 📚 หนังสือในห้องสมุด | `หนังสือ: การตลาดดิจิทัล` |
+| 🗂 คลังดิจิทัล TUDC | `TUDC: การตลาดดิจิทัล` |
+| 📄 บทความวิชาการ | `บทความ: การตลาดดิจิทัล` |
+| 🔎 ทุกแหล่ง | `ทั้งหมด: การตลาดดิจิทัล` |
+
+ค้นตามช่องจะส่งช่องไปด้วย เช่น `TUDC: ผู้แต่ง ว.วินิจฉัยกุล`
+
+```json
+{ "type": "action", "action": { "type": "message", "label": "🗂 คลังดิจิทัล TUDC", "text": "TUDC: การตลาดดิจิทัล" } }
+```
+
+---
+
+## 6. การสร้างลิงก์
+
+ค่า `custid=s4775581` และ `authtype=shib` ตั้งได้ที่ `EDS_CUSTID`, `EDS_AUTHTYPE`
+
+### 6.1 ปุ่ม "ดูรายละเอียด" (หนังสือ / บทความ / ดูใน EDS)
+
+```
+สูตร:   <PLink จาก EDS> + "&custid=" + EDS_CUSTID + "&authtype=" + EDS_AUTHTYPE
+ก่อน:   https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000939339
+หลัง:   https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000939339&custid=s4775581&authtype=shib
+```
+
+| ลิงก์ | ผลเมื่อเปิดนอกเครือข่าย |
+|---|---|
+| PLink เดิม | ไปหน้า Login กลางของ EBSCO ✗ |
+| เติม custid + authtype=shib | ไปหน้า OpenAthens ของ มธ. (บัญชีเดียวกับ TU WiFi) แล้วเข้าหน้ารายละเอียด ✓ |
+
+ถ้า PLink มี `custid=` อยู่แล้ว จะไม่เติมซ้ำ
+
+### 6.2 ปุ่ม "เปิดฉบับเต็ม (TUDC)"
+
+```
+สูตร:   https://digital.library.tu.ac.th/tu_dc/frontend/Info/item/dc:<ตัวเลขหลัง tldc.>
+ตัวอย่าง: tldc.341085 → https://digital.library.tu.ac.th/tu_dc/frontend/Info/item/dc:341085
+```
+
+ใช้เฉพาะระเบียนที่ `Header.DbId = ir01518a` และ AN ตรงรูปแบบ `tldc.<ตัวเลข>`
+
+### 6.3 ปุ่ม "DOI"
+
+```
+สูตร:   https://doi.org/<DOI>
+ตัวอย่าง: https://doi.org/10.1080/15228916.2025.2540698
+```
+
+### 6.4 ปุ่ม "ดูเพิ่มเติม" (หน้าค้นหารวมของ EDS)
+
+```
+สูตร:   https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&type=0
+          &custid=<EDS_CUSTID>&authtype=<EDS_AUTHTYPE>[&cli0=<ตัวกรอง>&clv0=Y]&bquery=<คำค้นที่บอทใช้ เข้ารหัส URL>
+```
+
+| แหล่ง | `cli0` |
+|---|---|
+| หนังสือ | `FC` |
+| TUDC | `FC1` |
+| บทความ | `RV` |
+| ทุกแหล่ง | (ไม่ใส่ `cli0`/`clv0`) |
+
+| ค้นแบบ | `bquery` (ก่อนเข้ารหัส) |
+|---|---|
+| คำสำคัญ | คำค้นหลังแก้คำ เช่น `การตลาดดิจิทัล` |
+| ตามช่อง | `AU ว.วินิจฉัยกุล`, `TI นววิถี` |
+| หมวดเลขหมู่ | คำค้นที่ใช้สแกน เช่น `กต`, `SU นวนิยาย` |
+
+ตัวอย่างจริง (`การตลาดดิจิทัล`, scope หนังสือ):
+
+```
+https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&type=0&custid=s4775581&authtype=shib&cli0=FC&clv0=Y&bquery=%E0%B8%81%E0%B8%B2%E0%B8%A3%E0%B8%95%E0%B8%A5%E0%B8%B2%E0%B8%94%E0%B8%94%E0%B8%B4%E0%B8%88%E0%B8%B4%E0%B8%97%E0%B8%B1%E0%B8%A5
+```
+
+ตั้ง `EDS_UI_SEARCH_URL` (มี `{q}` แทนคำค้น) เพื่อใช้ลิงก์รูปแบบอื่นแทนได้
+
+ข้อจำกัด: หน้าค้นของ EDS กรองตามเลขหมู่ไม่ได้ ผลในหน้า EDS ของ "หมวด กต" จึงมีเล่มนอกหมวดปน (ทางแก้ที่ทีมทดสอบแล้ว: ลิงก์ EBSCO Research ด้วยรายการเลข AN — ดู [docs/EDS-API.md ข้อ 5.3](docs/EDS-API.md))
+
+### 6.5 หน้ารายการตามหมวด (ทางเลือก)
+
+```
+https://<โดเมนบอท>/api/browse?cn=<หมวด>&p=<หน้า EDS เริ่มต้น>
+ตัวอย่าง: https://eds-line-bot.vercel.app/api/browse?cn=กต
+```
+
+หน้า HTML ที่บอทสร้างเอง แสดงหนังสือที่เลขหมู่ขึ้นต้นด้วยหมวดนั้นครั้งละไม่เกิน 100 เล่ม (สแกน 5 หน้า EDS) มีปุ่ม "หน้าถัดไป" ทดสอบแล้ว: หมวด กต ได้ 100 เล่มจาก 200 ระเบียน — v0.5.0 ไม่ได้ใช้ในปุ่ม LINE แล้ว แต่ยังเปิดใช้ได้
+
+---
+
+## 7. ตัวอย่างครบวงจร
+
+| ผู้ใช้พิมพ์ | scope | หลังล้างคำ | รูปแบบ | query → EDS | ผลจริง (14 ธ.ค. 2569) |
+|---|---|---|---|---|---|
+| `การตลาดดิจิทัล` | book | การตลาดดิจิทัล | คำสำคัญ | `การตลาดดิจิทัล` + `FC:y` | 38 รายการ |
+| `หาหนังสือ กต` | book | กต | หมวด | `กต` ×1 หน้า + กรอง | 10 เล่ม (กต .ช785, กต .อ6587อ65, …), 1,352 ms |
+| `หมวด นว` | book | หมวด นว | หมวด | `SU นวนิยาย` + กรอง | 10 เล่ม (นว .ว652ร6 2569, …) |
+| `QA76` | book | QA76 | หมวด LC | `QA76` + กรอง | 10 เล่ม (QA76 .C27 2022, …) |
+| `มีหนังสือ hunter x hunter ไหม` | book | hunter x hunter | คำสำคัญ | `hunter x hunter` | 9 รายการ, 1,336 ms |
+| `TUDC การตลาดดิจิทัล` | tudc | การตลาดดิจิทัล | คำสำคัญ | `การตลาดดิจิทัล` + `FC1:y` | 37 รายการ |
+| `บทความ: digital marketing` | article | digital marketing | คำสำคัญ | `digital marketing` + `RV:y` | 114,439 รายการ |
+| `หาหนังสือ macro ecomonic` | book | macro ecomonic | คำสำคัญ + แก้คำ | `macro economic` | แจ้ง "แก้คำสะกดเป็น…" |
+| `qwxzv123` | book | qwxzv123 | คำสำคัญ | `qwxzv123` | ไม่พบ + ปุ่มลัด |
+| `วิธีค้น` | — | — | คำสั่ง | (ไม่เรียก EDS) | ข้อความช่วยเหลือ |
+
+ผลทดสอบทั้งหมดและประวัติเวอร์ชัน: [docs/TEST-RESULTS.md](docs/TEST-RESULTS.md)
+
+---
+
+## 8. ตั้งค่าและ deploy
+
+| ตัวแปร | จำเป็น | ค่าเริ่มต้น | ใช้ทำอะไร |
+|---|---|---|---|
+| `LINE_CHANNEL_SECRET` | ✓ | | ตรวจลายเซ็น webhook |
+| `LINE_CHANNEL_ACCESS_TOKEN` | ✓ | | Reply API |
+| `EDS_USER_ID`, `EDS_PASSWORD`, `EDS_PROFILE` | ✓ | | เรียก EDS API |
+| `EDS_INTERFACE_ID` | | `line-oa-bot` | InterfaceId ใน UIDAuth |
+| `EDS_CUSTID` / `EDS_AUTHTYPE` | | `s4775581` / `shib` | ลิงก์ OpenAthens |
+| `EDS_LIMITER` | | `FC:y` | ตัวกรองแหล่ง "หนังสือ" |
+| `MAX_RESULTS` | | `10` | จำนวนการ์ด |
+| `CALLNO_MAX_PAGES` | | `3` | หน้าที่สแกนเมื่อค้นหมวด |
+| `CALLNO_QUERY_MAP` | | `{"นว":"SU นวนิยาย"}` | หมวด → คำค้น (JSON) |
+| `TYPO_MAP` | | (ในโค้ด) | คำสะกดผิดเพิ่มเติม (JSON) |
+| `EDS_UI_SEARCH_URL` | | | แม่แบบลิงก์ดูเพิ่มเติม (มี `{q}`) |
+| `DRY_RUN` | | `0` | `1` = ไม่ส่งไป LINE |
 
 ```
 line-bot/
-├── lib.js            โค้ดหลัก: ตรวจลายเซ็น LINE, เรียก EDS, แยกโหมดค้น, สร้าง Flex Message, Reply
-├── server.js         รันเป็น server ปกติ  POST /webhook, GET /health
-├── api/webhook.js    Vercel Serverless  POST /api/webhook (GET = ตรวจว่าตั้งค่าครบ)
-├── api/browse.js     หน้ารายการหนังสือทั้งหมดในหมวดเลขหมู่  GET /api/browse?cn=กต
+├── lib.js            โค้ดหลักทั้งหมด (ข้อ 1–6)
+├── api/webhook.js    Vercel: POST /api/webhook  (GET = ตรวจว่าตั้งค่าครบ แสดงแค่ true/false)
+├── api/browse.js     Vercel: GET /api/browse?cn=…
+├── server.js         รันเป็น server ปกติ: POST /webhook, GET /health
 ├── test_webhook.js   จำลอง LINE ส่ง webhook (ลายเซ็นถูก/ผิด)
-├── fixtures/         ผลค้น EDS จริง (ตัดย่อ) สำหรับทดสอบแบบ offline
-└── .env.example      ตัวแปรที่ต้องตั้ง
+├── fixtures/         ผลค้น EDS จริง (ตัดย่อ) สำหรับทดสอบ offline
+└── .env.example
 ```
 
-Node.js 18 ขึ้นไป ไม่มี dependency ภายนอก
+ขั้นตอน deploy และตั้งค่า LINE OA ทีละขั้น: [docs/SETUP.md](docs/SETUP.md)
 
-## เริ่มเร็ว
+**ห้าม commit** `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `EDS_USER_ID`, `EDS_PASSWORD` — ใส่ใน environment variables เท่านั้น
 
-```bash
-cd line-bot
-npm run test:mock                                        # terminal 1: ใช้ข้อมูลจำลอง ไม่ส่งไป LINE
-LINE_CHANNEL_SECRET=testsecret123 node test_webhook.js "การตลาดดิจิทัล"   # terminal 2
-```
+---
 
-ขั้นตอนเต็มสำหรับเชื่อม LINE OA จริง ดู [docs/SETUP.md](docs/SETUP.md)
+## 9. ข้อจำกัดที่รู้แล้ว
 
-## ความปลอดภัย
-
-ห้าม commit `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `EDS_USER_ID`, `EDS_PASSWORD` ใส่ใน environment variables ของ server หรือ Vercel เท่านั้น
+| เรื่อง | รายละเอียด | ทางออก |
+|---|---|---|
+| สถานะการยืม | ผลค้น EDS ไม่มีว่าง/ถูกยืม | ขอ EBSCO เปิด RTAC หรือดึงจาก ILS |
+| ค้นตามเลขหมู่ | EDS ไม่มีช่องเลขหมู่ (`CN:` ได้ 0), cutter ไม่ได้ทำดัชนี | ค้นแล้วกรองด้วย ShelfLocator (ข้อ 2.3 ②) |
+| ลิงก์ดูเพิ่มเติมของหมวด | หน้า EDS มีเล่มนอกหมวดปน | ลิงก์เลข AN บน EBSCO Research หรือหน้า `/api/browse` |
+| คำแนะนำคำสะกดจาก EDS | ทดสอบแล้วยังไม่เห็น EDS ส่ง `AutoSuggestedTerms` กลับมา | ใช้ `TYPO_MAP` และการค้นแบบตรงบางคำแทน |
+| หมวดไทยที่แปลงคำค้นแล้ว | มีแค่ `นว` | เพิ่มใน `CALLNO_QUERY_MAP` |
+| `/api/browse` | เปิดได้โดยไม่ล็อกอิน เรียก EDS ทุกครั้ง | ตั้ง cache / จำกัดอัตราก่อนใช้จริง |
+| ข้อมูลส่วนบุคคล | LINE userId เป็นข้อมูลส่วนบุคคล (PDPA) | log เท่าที่จำเป็น |
