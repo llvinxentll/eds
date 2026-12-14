@@ -31,6 +31,8 @@ const CFG = {
   baseUrl: process.env.PUBLIC_BASE_URL ||
     (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "https://eds-line-bot.vercel.app"),
   dryRun: process.env.DRY_RUN === "1", // 1 = ไม่ส่งไป LINE จริง แค่ log payload
+  // เรียงผล: date = ปีพิมพ์ใหม่ล่าสุดก่อน (ค่าเริ่มต้น), relevance = ตามความเกี่ยวข้อง, date2 = เก่าก่อน
+  sort: process.env.EDS_SORT || "date",
   mockEds: process.env.MOCK_EDS === "1", // 1 = ใช้ไฟล์ fixtures/ แทนการเรียก EDS จริง
 };
 
@@ -90,6 +92,7 @@ async function edsSearch(query, opts = {}, retry = true) {
     includefacets: "n",
     highlight: "n",
     searchmode: opts.mode || "all",
+    sort: opts.sort || CFG.sort,
     // ให้ EDS แก้คำสะกด / แนะนำคำ (Did You Mean) — ปิดตอนสแกนหมวดเลขหมู่ ไม่ให้ "กต" ถูกแก้เป็นคำอื่น
     autosuggest: opts.spell ? "y" : "n",
     autocorrect: opts.spell ? "y" : "n",
@@ -247,6 +250,15 @@ const CALLNO_MAX_PAGES = Number(process.env.CALLNO_MAX_PAGES || 3); // หน้
 // เลขหมู่ LC เช่น HF5415.1265, QA76 ค้นด้วยตัวเลขหมู่ได้ตรง (EDS ทำดัชนีเลขหมู่ LC ไว้)
 const CALLNO_QUERY = Object.assign({ "นว": "SU นวนิยาย" }, JSON.parse(process.env.CALLNO_QUERY_MAP || "{}"));
 
+// คำประเภทหนังสือที่ผู้ใช้พิมพ์ → หมวดเลขหมู่ (ใช้เมื่อพิมพ์มาแค่คำนี้คำเดียว เช่น "หานิยาย", "หาหนังสือมังงะ")
+// เพิ่ม/แก้ได้ทาง env GENRE_MAP (JSON) เช่น {"เรื่องสั้น":"รส"}
+const GENRE = Object.assign({
+  "มังงะ": "กต", "manga": "กต", "การ์ตูน": "กต", "การ์ตูนญี่ปุ่น": "กต", "comic": "กต", "comics": "กต",
+  "นิยาย": "นว", "นวนิยาย": "นว", "novel": "นว", "novels": "นว",
+}, JSON.parse(process.env.GENRE_MAP || "{}"));
+const GENRE_WORDS = Object.keys(GENRE).sort((a, b) => b.length - a.length)
+  .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+
 // EDS ไม่มีช่องเลขหมู่ แต่เลขหมู่ถูกทำดัชนีในคำค้นทั่วไป จึงค้นรหัสหมวด แล้วตัดเล่มที่มีรหัสนี้ในชื่อเรื่อง/ผู้แต่ง/หัวเรื่องออก
 // ทดสอบจริง: "กต" เฉย ๆ 20 อันดับแรกไม่ใช่หมวด กต เลย / แบบนี้ได้ 870 รายการ 400 อันดับแรกเป็นหมวด กต ทั้งหมด
 // ใช้คำค้นเดียวกันทั้งตอนสแกนในบอทและในลิงก์ "ดูเพิ่มเติม" บนหน้า EDS
@@ -318,11 +330,13 @@ async function search(q, scope = "book") {
     const r = await searchWithFallback(f.code, f.term, scope);
     return { mode: "field", scope, field: f.label, term: r.used, query: q, ...r };
   }
-  const cn = scope === "book" ? detectCallNo(q) : null; // หมวดเลขหมู่มีเฉพาะหนังสือในห้องสมุด
+  // หมวดเลขหมู่มีเฉพาะหนังสือในห้องสมุด / คำประเภท (มังงะ, นิยาย) แปลงเป็นหมวดก่อน
+  const genre = scope === "book" ? GENRE[q.trim().toLowerCase()] : null;
+  const cn = genre ? { code: genre, full: null, explicit: true } : scope === "book" ? detectCallNo(q) : null;
   if (cn) {
     const r = await searchByCallNo(cn.code, cn.full);
     if (r.books.length || cn.explicit) {
-      return { mode: "callno", scope, code: cn.full || cn.code, cls: cn.code, full: cn.full, query: q, searchQuery: r.query, total: r.books.length, scanned: r.scanned, books: r.books };
+      return { mode: "callno", scope, code: cn.full || cn.code, cls: cn.code, full: cn.full, genre: genre ? q.trim() : null, query: q, searchQuery: r.query, total: r.books.length, scanned: r.scanned, books: r.books };
     }
   }
   const r = await searchWithFallback(null, q, scope);
@@ -373,7 +387,7 @@ function bookBubble(b) {
 }
 
 function labelOf(r) {
-  if (r.mode === "callno") return `หมวดเลขหมู่ "${r.code}"`;
+  if (r.mode === "callno") return `หมวดเลขหมู่ "${r.code}"` + (r.genre ? ` (${r.genre})` : "");
   if (r.mode === "field") return `${r.field} "${r.term}"`;
   return `"${r.query}"`;
 }
@@ -439,7 +453,7 @@ function buildReply(r) {
     return [{ type: "text", text: `ไม่พบ${where}สำหรับ ${label} ลองค้นในแหล่งอื่นด้านล่าง หรือพิมพ์ "วิธีค้น"`, ...(qr ? { quickReply: qr } : {}) }];
   }
   let head = r.mode === "callno"
-    ? `หนังสือในหมวดเลขหมู่ "${r.code}" ${r.books.length} รายการ`
+    ? `หนังสือใน${label} ${r.books.length} รายการ (ใหม่ล่าสุดก่อน)`
     : `[${where}] พบ ${r.total.toLocaleString()} รายการสำหรับ ${label} แสดง ${r.books.length} รายการแรก`;
   if (r.note) head = `${r.note}\n${head}`;
   return [
@@ -481,11 +495,14 @@ function cleanQuery(text) {
   let s = orig;
   const NOUN = "(หนังสือ|บทความ|e-?books?|อีบุ๊ก|อีบุ๊ค|ตำรา|วิทยานิพนธ์|งานวิจัย)";
   const PREFIX = [
-    new RegExp(`^(ช่วย\\s*)?(ค้นหา|ค้น|หา|ขอ|อยากได้|อยากหา|มี)\\s*(?=${NOUN})`, "i"),
+    new RegExp(`^(ช่วย\\s*)?(ค้นหา|ค้น|หา|ขอ|อยากได้|อยากหา|อยากอ่าน|มี)\\s*(?=${NOUN}|${GENRE_WORDS})`, "i"),
     /^(ช่วย\s*)?(ค้นหา|ค้น|หา|ขอ|อยากได้|อยากหา|ต้องการ)\s+/,
     /^(ที่|ใน)?\s*(หอสมุด|ห้องสมุด)\s*(มี|ของ)?\s*/,
     /^มี\s+/,
     new RegExp(`^${NOUN}\\s*(เรื่อง|เกี่ยวกับ|ด้าน|ของ|หมวด)?\\s*`, "i"),
+    // คำนำหน้าตำแหน่ง/คำเรียกผู้แต่ง ไม่อยู่ในชื่อผู้แต่งในระเบียน
+    /^(อาจารย์|ศาสตราจารย์|รองศาสตราจารย์|ผู้ช่วยศาสตราจารย์|ศ\.|รศ\.|ผศ\.)\s*(ดร\.)?\s*(?=\S)/,
+    /^ดร\.\s*(?=\S)/,
   ];
   let prev;
   do {
