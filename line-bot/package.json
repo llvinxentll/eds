@@ -1,0 +1,12 @@
+{
+  "name": "eds-line-bot",
+  "version": "0.5.0",
+  "private": true,
+  "description": "LINE OA book search via EBSCO EDS API (prototype)",
+  "main": "server.js",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "test:mock": "MOCK_EDS=1 DRY_RUN=1 LINE_CHANNEL_SECRET=testsecret123 node server.js"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "_note": "ตัดย่อจาก response จริงของ EDS Search (query=การตลาดดิจิทัล, limiter=FC:y, view=brief) ทดสอบเมื่อ 2026-12-14",
+  "SearchResult": {
+    "Statistics": { "TotalHits": 38, "TotalSearchTime": 224 },
+    "Data": {
+      "RecordFormat": "EP Display",
+      "Records": [
+        {
+          "ResultId": 1,
+          "Header": { "DbId": "cat09466a", "DbLabel": "TU resource (TULIP)", "An": "tur.000000939339", "PubType": "Book" },
+          "PLink": "https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000939339",
+          "Items": [
+            { "Name": "Title", "Data": "Digital marketing unlocked ปลดล็อกการตลาดดิจิทัล / ศิริพงศ์ เตียวพิพิธพร.&lt;br /&gt;Digital marketing unlocked plot lo̜k kāntalāt dičhithan / Siriphong Tīaophiphitphō̜n." },
+            { "Name": "Author", "Data": "&lt;searchLink fieldCode=&quot;AR&quot; term=&quot;%22ศิริพงศ์+เตียวพิพิธพร%22&quot;&gt;ศิริพงศ์ เตียวพิพิธพร&lt;/searchLink&gt;&lt;br /&gt;&lt;searchLink fieldCode=&quot;AR&quot; term=&quot;%22Siripong+Teopipithporn%22&quot;&gt;Siripong Teopipithporn&lt;/searchLink&gt;" }
+          ],
+          "RecordInfo": { "BibRecord": { "BibRelationships": { "IsPartOfRelationships": [ { "BibEntity": { "Dates": [ { "Y": "2022" } ] } } ] } } },
+          "Holdings": [ { "HoldingSimple": { "CopyInformationList": [ { "Sublocation": "TU Library", "ShelfLocator": "HF5415.1265 .ศ645 2565" } ] } } ]
+        },
+        {
+          "ResultId": 2,
+          "Header": { "DbId": "cat09466a", "DbLabel": "TU resource (TULIP)", "An": "tur.000000939342", "PubType": "Book" },
+          "PLink": "https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000939342",
+          "Items": [
+            { "Name": "Title", "Data": "Digital marketing unlocked ปลดล็อกการตลาดดิจิทัล / ศิริพงศ์ เตียวพิพิธพร.&lt;br /&gt;Digital marketing unlocked plot lo̜k kāntalāt dičhithan / Siriphong Tīaophiphitphō̜n." },
+            { "Name": "Author", "Data": "&lt;searchLink fieldCode=&quot;AR&quot; term=&quot;%22ศิริพงศ์+เตียวพิพิธพร%22&quot;&gt;ศิริพงศ์ เตียวพิพิธพร&lt;/searchLink&gt;" }
+          ],
+          "RecordInfo": { "BibRecord": { "BibRelationships": { "IsPartOfRelationships": [ { "BibEntity": { "Dates": [ { "Y": "2022" } ] } } ] } } },
+          "Holdings": [ { "HoldingSimple": { "CopyInformationList": [ { "Sublocation": "TU Library", "ShelfLocator": "HF5415.1265 .ศ645 2565" } ] } } ]
+        },
+        {
+          "ResultId": 3,
+          "Header": { "DbId": "cat09466a", "DbLabel": "TU resource (TULIP)", "An": "tur.000000960234", "PubType": "Book" },
+          "PLink": "https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&db=cat09466a&AN=tur.000000960234",
+          "Items": [
+            { "Name": "Title", "Data": "Artificial intelligence : a modern approach / Stuart J. Russell and Peter Norvig ; contributing writers, Ming-Wei Chang ... [et al.]." },
+            { "Name": "Author", "Data": "&lt;searchLink fieldCode=&quot;AR&quot; term=&quot;%22Russell%2C+Stuart+J%2E%22&quot;&gt;Russell, Stuart J.&lt;/searchLink&gt; (Stuart Jonathan), 1962-" }
+          ],
+          "RecordInfo": { "BibRecord": { "BibRelationships": { "IsPartOfRelationships": [ { "BibEntity": { "Dates": [ { "Y": "2022" } ] } } ] } } },
+          "Holdings": [ { "HoldingSimple": { "CopyInformationList": [ { "Sublocation": "TU Library", "ShelfLocator": "Q335 .R862 2022" } ] } } ]
+        }
+      ]
+    }
+  }
+}
