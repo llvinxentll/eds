@@ -470,7 +470,7 @@ async function lineReply(replyToken, messages) {
 // ตัดคำขึ้นต้น/ลงท้ายที่ผู้ใช้พิมพ์แบบภาษาพูด เช่น "หาหนังสือ ai", "มีหนังสือเรื่องการตลาดไหมครับ"
 // (EDS ใช้ searchmode=all ถ้าไม่ตัด คำว่า "หาหนังสือ" จะทำให้ไม่พบผลเลย — พบจากการทดสอบจริง)
 function cleanQuery(text) {
-  const orig = text.trim();
+  const orig = text.trim().replace(/\s+/g, " ");
   let s = orig;
   const NOUN = "(หนังสือ|บทความ|e-?books?|อีบุ๊ก|อีบุ๊ค|ตำรา|วิทยานิพนธ์|งานวิจัย)";
   const PREFIX = [
@@ -484,7 +484,7 @@ function cleanQuery(text) {
   do {
     prev = s;
     for (const re of PREFIX) s = s.replace(re, "");
-    s = s.replace(/\s*(ไหม|มั้ย|มั๊ย|บ้าง|หน่อย|ให้หน่อย|ครับ|ค่ะ|คะ|นะ|จ้า|ที)\s*[?？!]*$/, "");
+    s = s.replace(/\s*(ไหม|มั้ย|มั๊ย|บ้าง|หน่อย|ให้หน่อย|ให้|ด้วย|ครับ|ค่ะ|คะ|นะ|จ้า|ที)\s*[?？!]*$/, "");
   } while (s !== prev && s);
   return s.trim() || orig;
 }
