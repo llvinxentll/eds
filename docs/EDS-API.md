@@ -153,7 +153,7 @@ https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&typ
 `cli0`/`clv0` = ตัวกรองตามแหล่ง (`FC` หนังสือ, `FC1` TUDC, `RV` บทความ, ไม่ใส่ = ทุกแหล่ง)
 ตั้ง `EDS_UI_SEARCH_URL` (มี `{q}`) เพื่อใช้ลิงก์รูปแบบอื่นแทนได้
 
-### 5.3 แสดงเฉพาะรายการที่บอทเจอ (ทางเลือกจากการทดสอบของทีม)
+### 5.3 แสดงเฉพาะรายการที่บอทเจอ — ใช้แล้วใน v0.5.2 สำหรับหมวดเลขหมู่
 
 หน้าค้น EDS กรองตามเลขหมู่ไม่ได้ จึงลองค้นด้วยเลข AN ของรายการที่บอทกรองได้แล้ว บน EBSCO Research:
 
@@ -161,7 +161,25 @@ https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&typ
 https://research.ebsco.com/c/gaopen/search/results?limiters=&q=AN+tur.000000975731+OR+AN+tur.000000974428+OR+…
 ```
 
-ได้หน้าที่แสดงเฉพาะหนังสือในหมวดนั้นตรงตามที่บอทกรอง ข้อควรระวัง: URL ยาวขึ้นตามจำนวนรายการ (ประมาณ 30 ตัวอักษรต่อรายการ) LINE จำกัดลิงก์ในปุ่มที่ 1,000 ตัวอักษร — ใส่ได้ราว 30 รายการต่อลิงก์
+ได้หน้าที่แสดงเฉพาะหนังสือในหมวดนั้นตรงตามที่บอทกรอง
+
+v0.5.2 ใช้วิธีเดียวกันบนหน้า EDS เดิม (search.ebscohost.com + OpenAthens) ผ่าน `GET /api/more?cn=<หมวด>`:
+
+```
+1. Search  query=กต  limiter=FC:y  resultsperpage=100  pagenumber=1…5
+2. กรอง ShelfLocator ขึ้นต้นด้วย กต → เก็บ Header.An (สูงสุด 50)
+3. 302 → https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&type=0
+         &custid=s4775581&authtype=shib&cli0=FC&clv0=Y&bquery=AN tur.x OR AN tur.y OR …
+```
+
+| ทดสอบ (14 ธ.ค. 2569) | ผล |
+|---|---|
+| `AN tur.000000428624 OR AN tur.000000545225 OR AN tur.000000483359` | 3 รายการ ตรงทั้ง 3 |
+| AN 50 รายการ (≈1,150 ตัวอักษร) | ใช้ได้ |
+| AN 100 รายการ (≈2,300 ตัวอักษร) | EDS ตอบกลับว่างเปล่า (ปฏิเสธ) |
+| หมวด กต ผ่าน `/api/more` | 50 เล่ม EDS พบ 50 รายการ |
+
+ที่ไม่ใส่เลข AN ในปุ่ม LINE ตรง ๆ เพราะลิงก์ยาวเกินขีดจำกัดปุ่ม 1,000 ตัวอักษร
 
 ### 5.4 TUDC ฉบับเต็ม
 

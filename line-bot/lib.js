@@ -372,9 +372,24 @@ function labelOf(r) {
 }
 
 function moreLink(r) {
-  // ทุกโหมดเปิดหน้าค้นหารวมของ EDS ด้วยคำค้นและขอบเขตเดียวกับบอท (เช่น นว → SU นวนิยาย)
-  // หน้า /api/browse?cn=... ยังใช้ได้ ถ้าต้องการรายการที่กรองตามเลขหมู่ 100%
+  // หมวดเลขหมู่: EDS ไม่มีฟิลด์เลขหมู่ ถ้าส่ง "กต" ไปตรง ๆ จะได้เล่มที่มีคำนี้ในชื่อเรื่องปน
+  // จึงชี้ไป /api/more ซึ่งสแกนหาเล่มที่เลขหมู่ตรงหมวด แล้ว redirect ไป EDS ด้วยรายการเลข AN
+  // (ยกเว้นหมวดที่แปลงเป็นหัวเรื่องได้ เช่น นว → SU นวนิยาย ซึ่งได้ผลครบทั้งหมวดอยู่แล้ว)
+  if (r.mode === "callno" && !CALLNO_QUERY[r.cls]) {
+    return `${CFG.baseUrl}/api/more?cn=${encodeURIComponent(r.code)}`;
+  }
+  // โหมดอื่นเปิดหน้าค้นหารวมของ EDS ด้วยคำค้นและขอบเขตเดียวกับบอท
   return edsUiLink(r.searchQuery || r.query, r.scope);
+}
+
+// ลิงก์ EDS ของหมวดเลขหมู่: สแกนสูงสุด 5 หน้า (500 ระเบียน) เก็บเลข AN ของเล่มที่เลขหมู่ตรง (สูงสุด 50 เล่ม)
+// แล้วค้นบน EDS ด้วย "AN tur.x OR AN tur.y ..." → หน้า EDS แสดงเฉพาะเล่มในหมวดนั้น
+const CALLNO_LINK_MAX = Number(process.env.CALLNO_LINK_MAX || 50); // ทดสอบจริง: 50 ใช้ได้ 100 ถูก EDS ปฏิเสธ (คำค้นยาวเกิน)
+async function callNoEdsLink(cnText) {
+  const r = await browseCallNo(cnText, 1, CALLNO_LINK_MAX);
+  const ans = [...new Set(r.books.map((b) => b.an).filter(Boolean))];
+  const bquery = ans.length ? ans.map((a) => `AN ${a}`).join(" OR ") : r.query;
+  return { code: r.code, count: ans.length, scanned: r.scanned, bquery, url: edsUiLink(bquery, "book") };
 }
 
 function moreBubble(r) {
@@ -385,7 +400,7 @@ function moreBubble(r) {
       contents: [
         { type: "text", text: "ดูผลทั้งหมด", weight: "bold", size: "lg", align: "center", color: "#8B0000" },
         { type: "text", text: labelOf(r), size: "sm", align: "center", wrap: true },
-        { type: "text", text: "เปิดหน้าค้นหารวมของห้องสมุด (EDS)",
+        { type: "text", text: r.mode === "callno" ? "เปิดรายการหนังสือในหมวดนี้บน EDS" : "เปิดหน้าค้นหารวมของห้องสมุด (EDS)",
           size: "xs", color: "#8C8C8C", align: "center", wrap: true },
       ],
     },
@@ -520,9 +535,9 @@ async function processWebhook(rawBody, signature) {
 // ---------- หน้ารายการหนังสือตามหมวด (/api/browse?cn=กต&p=1) ----------
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-async function browseCallNo(cnText, startPage = 1) {
+async function browseCallNo(cnText, startPage = 1, limit = 100) {
   const cn = detectCallNo(`หมวด ${cnText}`);
-  const r = await searchByCallNo(cn.code, cn.full, { startPage, maxPages: 5, limit: 100 });
+  const r = await searchByCallNo(cn.code, cn.full, { startPage, maxPages: 5, limit });
   return { code: cn.full || cn.code, ...r };
 }
 
@@ -546,4 +561,4 @@ ${books.length ? `<ul>${books.map(item).join("")}</ul>` : `<div class="empty">�
 ${next}</body></html>`;
 }
 
-module.exports = { detectScope, SCOPES, CFG, processWebhook, toBooks, buildReply, verifySignature, edsSearch, cleanQuery, detectCallNo, parseField, search, detailLink, edsUiLink, browseCallNo, renderBrowsePage };
+module.exports = { detectScope, SCOPES, CFG, processWebhook, toBooks, buildReply, verifySignature, edsSearch, cleanQuery, detectCallNo, parseField, search, detailLink, edsUiLink, browseCallNo, renderBrowsePage, callNoEdsLink, moreLink };
