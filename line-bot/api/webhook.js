@@ -7,7 +7,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({
       ok: true,
       service: "EDS-LINE webhook",
-      version: "0.5.2",
+      version: "0.5.3",
       configured: {
         LINE_CHANNEL_SECRET: !!CFG.lineSecret,
         LINE_CHANNEL_ACCESS_TOKEN: !!CFG.lineToken,
