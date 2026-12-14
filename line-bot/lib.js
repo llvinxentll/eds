@@ -247,9 +247,16 @@ const CALLNO_MAX_PAGES = Number(process.env.CALLNO_MAX_PAGES || 3); // หน้
 // เลขหมู่ LC เช่น HF5415.1265, QA76 ค้นด้วยตัวเลขหมู่ได้ตรง (EDS ทำดัชนีเลขหมู่ LC ไว้)
 const CALLNO_QUERY = Object.assign({ "นว": "SU นวนิยาย" }, JSON.parse(process.env.CALLNO_QUERY_MAP || "{}"));
 
+// EDS ไม่มีช่องเลขหมู่ แต่เลขหมู่ถูกทำดัชนีในคำค้นทั่วไป จึงค้นรหัสหมวด แล้วตัดเล่มที่มีรหัสนี้ในชื่อเรื่อง/ผู้แต่ง/หัวเรื่องออก
+// ทดสอบจริง: "กต" เฉย ๆ 20 อันดับแรกไม่ใช่หมวด กต เลย / แบบนี้ได้ 870 รายการ 400 อันดับแรกเป็นหมวด กต ทั้งหมด
+// ใช้คำค้นเดียวกันทั้งตอนสแกนในบอทและในลิงก์ "ดูเพิ่มเติม" บนหน้า EDS
+function callNoQuery(code) {
+  return CALLNO_QUERY[code] || `${code} NOT (TI ${code} OR AU ${code} OR SU ${code})`;
+}
+
 async function searchByCallNo(code, full = null, { startPage = 1, maxPages = CALLNO_MAX_PAGES, limit = CFG.maxResults } = {}) {
   const match = callNoMatcher(code, full);
-  const query = CALLNO_QUERY[code] || code;
+  const query = callNoQuery(code);
   const seen = new Set();
   const books = [];
   let scanned = 0, page = startPage, more = true;
@@ -372,8 +379,8 @@ function labelOf(r) {
 }
 
 function moreLink(r) {
-  // ทุกโหมดเปิดหน้าค้นหารวมของ EDS ด้วยคำค้นและขอบเขตเดียวกับบอท (เช่น นว → SU นวนิยาย)
-  // หน้า /api/browse?cn=... ยังใช้ได้ ถ้าต้องการรายการที่กรองตามเลขหมู่ 100%
+  // ทุกโหมดเปิดหน้าค้นหารวมของ EDS ด้วยคำค้นและขอบเขตเดียวกับบอท
+  // หมวดเลขหมู่: กต → "กต NOT (TI กต OR AU กต OR SU กต)", นว → "SU นวนิยาย"
   return edsUiLink(r.searchQuery || r.query, r.scope);
 }
 
@@ -385,7 +392,7 @@ function moreBubble(r) {
       contents: [
         { type: "text", text: "ดูผลทั้งหมด", weight: "bold", size: "lg", align: "center", color: "#8B0000" },
         { type: "text", text: labelOf(r), size: "sm", align: "center", wrap: true },
-        { type: "text", text: "เปิดหน้าค้นหารวมของห้องสมุด (EDS)",
+        { type: "text", text: r.mode === "callno" ? "เปิดรายการหนังสือในหมวดนี้บน EDS" : "เปิดหน้าค้นหารวมของห้องสมุด (EDS)",
           size: "xs", color: "#8C8C8C", align: "center", wrap: true },
       ],
     },
@@ -470,7 +477,7 @@ async function lineReply(replyToken, messages) {
 // ตัดคำขึ้นต้น/ลงท้ายที่ผู้ใช้พิมพ์แบบภาษาพูด เช่น "หาหนังสือ ai", "มีหนังสือเรื่องการตลาดไหมครับ"
 // (EDS ใช้ searchmode=all ถ้าไม่ตัด คำว่า "หาหนังสือ" จะทำให้ไม่พบผลเลย — พบจากการทดสอบจริง)
 function cleanQuery(text) {
-  const orig = text.trim();
+  const orig = text.trim().replace(/\s+/g, " ");
   let s = orig;
   const NOUN = "(หนังสือ|บทความ|e-?books?|อีบุ๊ก|อีบุ๊ค|ตำรา|วิทยานิพนธ์|งานวิจัย)";
   const PREFIX = [
@@ -484,7 +491,7 @@ function cleanQuery(text) {
   do {
     prev = s;
     for (const re of PREFIX) s = s.replace(re, "");
-    s = s.replace(/\s*(ไหม|มั้ย|มั๊ย|บ้าง|หน่อย|ให้หน่อย|ครับ|ค่ะ|คะ|นะ|จ้า|ที)\s*[?？!]*$/, "");
+    s = s.replace(/\s*(ไหม|มั้ย|มั๊ย|บ้าง|หน่อย|ให้หน่อย|ให้|ด้วย|ครับ|ค่ะ|คะ|นะ|จ้า|ที)\s*[?？!]*$/, "");
   } while (s !== prev && s);
   return s.trim() || orig;
 }
@@ -520,9 +527,9 @@ async function processWebhook(rawBody, signature) {
 // ---------- หน้ารายการหนังสือตามหมวด (/api/browse?cn=กต&p=1) ----------
 const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-async function browseCallNo(cnText, startPage = 1) {
+async function browseCallNo(cnText, startPage = 1, limit = 100) {
   const cn = detectCallNo(`หมวด ${cnText}`);
-  const r = await searchByCallNo(cn.code, cn.full, { startPage, maxPages: 5, limit: 100 });
+  const r = await searchByCallNo(cn.code, cn.full, { startPage, maxPages: 5, limit });
   return { code: cn.full || cn.code, ...r };
 }
 
@@ -546,4 +553,4 @@ ${books.length ? `<ul>${books.map(item).join("")}</ul>` : `<div class="empty">�
 ${next}</body></html>`;
 }
 
-module.exports = { detectScope, SCOPES, CFG, processWebhook, toBooks, buildReply, verifySignature, edsSearch, cleanQuery, detectCallNo, parseField, search, detailLink, edsUiLink, browseCallNo, renderBrowsePage };
+module.exports = { detectScope, SCOPES, CFG, processWebhook, toBooks, buildReply, verifySignature, edsSearch, cleanQuery, detectCallNo, parseField, search, detailLink, edsUiLink, browseCallNo, renderBrowsePage, moreLink, callNoQuery };
