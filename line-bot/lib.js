@@ -247,9 +247,16 @@ const CALLNO_MAX_PAGES = Number(process.env.CALLNO_MAX_PAGES || 3); // หน้
 // เลขหมู่ LC เช่น HF5415.1265, QA76 ค้นด้วยตัวเลขหมู่ได้ตรง (EDS ทำดัชนีเลขหมู่ LC ไว้)
 const CALLNO_QUERY = Object.assign({ "นว": "SU นวนิยาย" }, JSON.parse(process.env.CALLNO_QUERY_MAP || "{}"));
 
+// EDS ไม่มีช่องเลขหมู่ แต่เลขหมู่ถูกทำดัชนีในคำค้นทั่วไป จึงค้นรหัสหมวด แล้วตัดเล่มที่มีรหัสนี้ในชื่อเรื่อง/ผู้แต่ง/หัวเรื่องออก
+// ทดสอบจริง: "กต" เฉย ๆ 20 อันดับแรกไม่ใช่หมวด กต เลย / แบบนี้ได้ 870 รายการ 400 อันดับแรกเป็นหมวด กต ทั้งหมด
+// ใช้คำค้นเดียวกันทั้งตอนสแกนในบอทและในลิงก์ "ดูเพิ่มเติม" บนหน้า EDS
+function callNoQuery(code) {
+  return CALLNO_QUERY[code] || `${code} NOT (TI ${code} OR AU ${code} OR SU ${code})`;
+}
+
 async function searchByCallNo(code, full = null, { startPage = 1, maxPages = CALLNO_MAX_PAGES, limit = CFG.maxResults } = {}) {
   const match = callNoMatcher(code, full);
-  const query = CALLNO_QUERY[code] || code;
+  const query = callNoQuery(code);
   const seen = new Set();
   const books = [];
   let scanned = 0, page = startPage, more = true;
@@ -372,33 +379,12 @@ function labelOf(r) {
 }
 
 function moreLink(r) {
-  // หมวดเลขหมู่: เปิดหน้ารายการของบอทเอง (/api/browse) ซึ่งกรองตามเลขหมู่ 100% และมีหน้าถัดไป
-  if (r.mode === "callno") return `${CFG.baseUrl}/api/browse?cn=${encodeURIComponent(r.code)}`;
-  // โหมดอื่นเปิดหน้าค้นหารวมของ EDS ด้วยคำค้นและขอบเขตเดียวกับบอท
+  // ทุกโหมดเปิดหน้าค้นหารวมของ EDS ด้วยคำค้นและขอบเขตเดียวกับบอท
+  // หมวดเลขหมู่: กต → "กต NOT (TI กต OR AU กต OR SU กต)", นว → "SU นวนิยาย"
   return edsUiLink(r.searchQuery || r.query, r.scope);
 }
 
-// ปุ่มรองของหมวดเลขหมู่: เปิดหมวดเดียวกันบน EDS
-// นว → SU นวนิยาย (ครบทั้งหมวด) | หมวดอื่น → /api/more (EDS ไม่มีช่องเลขหมู่ จึงส่งรายการเลข AN)
-function edsCallNoLink(r) {
-  if (CALLNO_QUERY[r.cls]) return edsUiLink(r.searchQuery, "book");
-  return `${CFG.baseUrl}/api/more?cn=${encodeURIComponent(r.code)}`;
-}
-
-// ลิงก์ EDS ของหมวดเลขหมู่: สแกนสูงสุด 5 หน้า (500 ระเบียน) เก็บเลข AN ของเล่มที่เลขหมู่ตรง (สูงสุด 50 เล่ม)
-// แล้วค้นบน EDS ด้วย "AN tur.x OR AN tur.y ..." → หน้า EDS แสดงเฉพาะเล่มในหมวดนั้น
-const CALLNO_LINK_MAX = Number(process.env.CALLNO_LINK_MAX || 50); // ทดสอบจริง: 50 ใช้ได้ 100 ถูก EDS ปฏิเสธ (คำค้นยาวเกิน)
-async function callNoEdsLink(cnText) {
-  const r = await browseCallNo(cnText, 1, CALLNO_LINK_MAX);
-  const ans = [...new Set(r.books.map((b) => b.an).filter(Boolean))];
-  const bquery = ans.length ? ans.map((a) => `AN ${a}`).join(" OR ") : r.query;
-  return { code: r.code, count: ans.length, scanned: r.scanned, bquery, url: edsUiLink(bquery, "book") };
-}
-
 function moreBubble(r) {
-  const btn = (label, uri, style) => ({ type: "button", style, height: "sm",
-    ...(style === "primary" ? { color: "#8B0000" } : {}), action: { type: "uri", label, uri } });
-  const callno = r.mode === "callno";
   return {
     type: "bubble", size: "kilo",
     body: {
@@ -406,15 +392,14 @@ function moreBubble(r) {
       contents: [
         { type: "text", text: "ดูผลทั้งหมด", weight: "bold", size: "lg", align: "center", color: "#8B0000" },
         { type: "text", text: labelOf(r), size: "sm", align: "center", wrap: true },
-        { type: "text", text: callno ? "รายการหนังสือทั้งหมดในหมวดนี้ (กรองตามเลขหมู่)" : "เปิดหน้าค้นหารวมของห้องสมุด (EDS)",
+        { type: "text", text: r.mode === "callno" ? "เปิดรายการหนังสือในหมวดนี้บน EDS" : "เปิดหน้าค้นหารวมของห้องสมุด (EDS)",
           size: "xs", color: "#8C8C8C", align: "center", wrap: true },
       ],
     },
     footer: {
-      type: "box", layout: "vertical", spacing: "sm",
-      contents: callno
-        ? [btn("ดูเพิ่มเติม", moreLink(r), "primary"), btn("เปิดใน EDS", edsCallNoLink(r), "secondary")]
-        : [btn("ดูเพิ่มเติม", moreLink(r), "secondary")],
+      type: "box", layout: "vertical",
+      contents: [{ type: "button", style: "secondary", height: "sm",
+        action: { type: "uri", label: "ดูเพิ่มเติม", uri: moreLink(r) } }],
     },
   };
 }
@@ -568,4 +553,4 @@ ${books.length ? `<ul>${books.map(item).join("")}</ul>` : `<div class="empty">�
 ${next}</body></html>`;
 }
 
-module.exports = { detectScope, SCOPES, CFG, processWebhook, toBooks, buildReply, verifySignature, edsSearch, cleanQuery, detectCallNo, parseField, search, detailLink, edsUiLink, browseCallNo, renderBrowsePage, callNoEdsLink, moreLink, edsCallNoLink };
+module.exports = { detectScope, SCOPES, CFG, processWebhook, toBooks, buildReply, verifySignature, edsSearch, cleanQuery, detectCallNo, parseField, search, detailLink, edsUiLink, browseCallNo, renderBrowsePage, moreLink, callNoQuery };
