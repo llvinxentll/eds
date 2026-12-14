@@ -1,4 +1,4 @@
-# การเรียกใช้ EBSCO EDS API (v0.5.4)
+# การเรียกใช้ EBSCO EDS API (v0.5.5)
 
 เอกสารนี้รวมรายละเอียดทั้งหมดเรื่อง EDS API ที่บอทใช้: ลำดับการเรียก พารามิเตอร์ ความสามารถของ profile หอสมุด มธ. โครงสร้างข้อมูลที่ได้กลับมา การค้นตามเลขหมู่ ลิงก์ที่สร้าง ข้อจำกัด และ error ที่พบจริง
 
@@ -168,7 +168,7 @@ GET /edsapi/rest/Info
 
 ```http
 GET /edsapi/rest/Search?query=<q>&resultsperpage=<n>&pagenumber=<p>&view=brief&includefacets=n
-    &highlight=n&searchmode=<all|any>&autosuggest=<y|n>&autocorrect=<y|n>[&limiter=<limiter>]
+    &highlight=n&searchmode=<all|any>&sort=date&autosuggest=<y|n>&autocorrect=<y|n>[&limiter=<limiter>]
 x-authenticationToken: <AuthToken>
 x-sessionToken: <SessionToken>
 ```
@@ -184,7 +184,7 @@ x-sessionToken: <SessionToken>
 | `limiter` | ตามแหล่ง: `FC:y` / `FC1:y` / `RV:y` / ไม่ส่ง | ข้อ 3.2 |
 | `includefacets` | `n` | `y` = ได้ facet (หัวเรื่อง, ประเภท, ปี ฯลฯ) response ใหญ่ขึ้นมาก |
 | `highlight` | `n` | `y` = ครอบคำที่ตรงด้วย `<highlight>` |
-| `sort` | (ไม่ส่ง = relevance) | `relevance`, `date`, `date2` |
+| `sort` | `date` (ปีพิมพ์ใหม่ล่าสุดก่อน ทุกโหมด, ตั้งได้ที่ `EDS_SORT`) | `relevance`, `date`, `date2` |
 | `expander` | (ไม่ส่ง) | `fulltext`, `thesaurus`, `relatedsubjects` |
 | `facetfilter` | (ไม่ใช้) | เช่น `1,SubjectEDS:นวนิยาย` |
 | `includeimagequickview` | (ไม่ใช้) | `y`/`n` |
@@ -211,6 +211,8 @@ EDS ตอบคำค้นที่ใช้จริงกลับมาใ�
 | `9786161849092` | `IB 9786161849092` | 20 | 1 | all | y | `FC:y` |
 | `หาหนังสือ กต` | `กต NOT (TI กต OR AU กต OR SU กต)` | 100 | 1–3 | all | n | `FC:y` |
 | `หมวด นว` | `SU นวนิยาย` | 100 | 1–3 | all | n | `FC:y` |
+| `หานิยาย` (คำประเภท → นว) | `SU นวนิยาย` | 100 | 1–3 | all | n | `FC:y` |
+| `หาหนังสือมังงะ` (คำประเภท → กต) | `กต NOT (TI กต OR AU กต OR SU กต)` | 100 | 1–3 | all | n | `FC:y` |
 | `QA76` | `QA76 NOT (TI QA76 OR AU QA76 OR SU QA76)` | 100 | 1–3 | all | n | `FC:y` |
 | `TUDC การตลาดดิจิทัล` | `การตลาดดิจิทัล` | 20 | 1 | all | y | `FC1:y` |
 | `บทความ: digital marketing` | `digital marketing` | 20 | 1 | all | y | `RV:y` |
@@ -334,7 +336,9 @@ EDS ไม่มีช่องค้นเลขหมู่ แต่รหั
 | `SU นวนิยาย` | 21,502 | หน้าแรกเป็นหมวด นว ทั้งหมด เรียงเล่มใหม่ก่อน |
 | `กต` | 906 | 20 อันดับแรกไม่ใช่หมวด กต เลย (เช่น กตปุญฺโญนุสรณ์ BQ954) |
 | `กต NOT (TI กต OR AU กต OR SU กต)` เรียงตามความเกี่ยวข้อง | 870 | หน้า 1 และหน้า 4 (100 รายการ/หน้า) เป็นหมวด กต 100/100 |
+| เดียวกัน เรียงใหม่→เก่า (`sort=date`, ค่าที่บอทใช้) | 870 | 100/100 ปี 2026 → 2024 |
 | เดียวกัน เรียงเก่า→ใหม่ (`sort=date2`) | 870 | 88/100 (ระเบียนเก่าที่มี "กต" ในช่องอื่น) |
+| `SU นวนิยาย` เรียงใหม่→เก่า | 21,502 | 97/100 ปี 2026 → 2025 |
 | `HF5415.1265` | 437 | EDS ทำดัชนีเลขหมู่ LC (class number) |
 | cutter `ม736น65อ43` | 0 | cutter ไม่ได้ทำดัชนี |
 
@@ -431,6 +435,7 @@ error อื่น: บอทตอบผู้ใช้ "ขออภัย ร
 
 | เรื่อง | ค่า | ที่มา |
 |---|---|---|
+| การเรียงบนหน้า EDS (ปุ่มดูเพิ่มเติม) | ใช้ค่าเริ่มต้นของ profile (relevance) ลิงก์ `login.aspx` ยังไม่พบพารามิเตอร์ sort ที่ยืนยันได้ | ผู้ดูแลตั้งค่าเริ่มต้นใน EBSCOadmin |
 | ระเบียนต่อหน้า | สูงสุด 100 | ทดสอบ |
 | ดึงลึกสุด | เริ่มได้ไม่เกินระเบียนที่ 351 (rpp 100 → ถึงหน้า 4, ระเบียน 400) | Error 138 |
 | `MaxRecordJumpAhead` | 250 | Info |

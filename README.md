@@ -1,8 +1,8 @@
-# EDS × LINE OA — บอทค้นหนังสือหอสมุด มธ. (v0.5.4)
+# EDS × LINE OA — บอทค้นหนังสือหอสมุด มธ. (v0.5.5)
 
 บอท LINE Official Account รับข้อความจากผู้ใช้ → ค้นผ่าน **EBSCO Discovery Service (EDS) API** → ตอบกลับเป็นการ์ด (Flex Message) พร้อมเลขหมู่ ที่อยู่ และลิงก์ที่เข้าผ่าน OpenAthens ของ มธ.
 
-เอกสารนี้เป็นสเปกของเวอร์ชัน **0.5.4** ที่ทดสอบกับ LINE OA และ EDS API จริงแล้ว (14 ธ.ค. 2569) รายละเอียด EDS API ทั้งหมด (endpoint, พารามิเตอร์, ความสามารถของ profile, โครงสร้าง response, error, เพดาน) อยู่ที่ [docs/EDS-API.md](docs/EDS-API.md) ทุกตัวอย่างในเอกสารมาจากข้อมูลจริงของหอสมุด มธ.
+เอกสารนี้เป็นสเปกของเวอร์ชัน **0.5.5** ที่ทดสอบกับ LINE OA และ EDS API จริงแล้ว (14 ธ.ค. 2569) รายละเอียด EDS API ทั้งหมด (endpoint, พารามิเตอร์, ความสามารถของ profile, โครงสร้าง response, error, เพดาน) อยู่ที่ [docs/EDS-API.md](docs/EDS-API.md) ทุกตัวอย่างในเอกสารมาจากข้อมูลจริงของหอสมุด มธ.
 
 | สารบัญ | |
 |---|---|
@@ -111,6 +111,7 @@ EDS ค้นแบบ "ต้องเจอทุกคำ" ถ้าไม่
 
 | ผู้ใช้พิมพ์ | ตีความเป็น | ตัวอย่าง |
 |---|---|---|
+| คำประเภทหนังสือคำเดียว (`GENRE_MAP`) | หมวดตามตาราง | `มังงะ`, `การ์ตูน`, `manga`, `comic` → `กต` · `นิยาย`, `นวนิยาย`, `novel` → `นว` |
 | นำด้วย `หมวด` `หมวดหมู่` `เลขหมู่` `call no` `callno` `cn` | หมวด (บังคับ) | `หมวด นว`, `หมวด Q` |
 | อักษรไทยล้วน 1–3 ตัว | หมวดไทย | `นว`, `กต` |
 | อักษรอังกฤษพิมพ์ใหญ่ 1–3 ตัว + ตัวเลข | หมวด LC | `QA76`, `HF5415.1265` |
@@ -168,10 +169,12 @@ x-authenticationToken: <AuthToken>
 
 ```http
 GET /edsapi/rest/Search?query=<q>&resultsperpage=<n>&pagenumber=<p>&view=brief&includefacets=n
-    &highlight=n&searchmode=<all|any>&autosuggest=<y|n>&autocorrect=<y|n>[&limiter=<limiter>]
+    &highlight=n&searchmode=<all|any>&sort=date&autosuggest=<y|n>&autocorrect=<y|n>[&limiter=<limiter>]
 x-authenticationToken: <AuthToken>
 x-sessionToken: <SessionToken>
 ```
+
+ทุกคำขอส่ง `sort=date` (ปีพิมพ์ใหม่ล่าสุดก่อน) ตั้งเป็น `relevance` ได้ที่ `EDS_SORT`
 
 `view=brief` ให้ Holdings (เลขหมู่/ที่อยู่) มาด้วย จึง **ไม่ต้องเรียก Retrieve** — 1 ข้อความ = Search 1 ครั้ง (ค้นหมวด 1–3 ครั้ง)
 
@@ -184,6 +187,8 @@ x-sessionToken: <SessionToken>
 | `9786161849092` | `IB 9786161849092` | 20 | all | y | `FC:y` |
 | `หาหนังสือ กต` | `กต NOT (TI กต OR AU กต OR SU กต)` (หน้า 1, 2, 3 จนครบ) | 100 | all | n | `FC:y` |
 | `หมวด นว` | `SU นวนิยาย` | 100 | all | n | `FC:y` |
+| `หานิยาย` | `SU นวนิยาย` (คำประเภท → หมวด นว) | 100 | all | n | `FC:y` |
+| `หาหนังสือมังงะ` | `กต NOT (TI กต OR AU กต OR SU กต)` (คำประเภท → หมวด กต) | 100 | all | n | `FC:y` |
 | `TUDC การตลาดดิจิทัล` | `การตลาดดิจิทัล` | 20 | all | y | `FC1:y` |
 | `บทความ: digital marketing` | `digital marketing` | 20 | all | y | `RV:y` |
 | `ทั้งหมด: AI` | `AI` | 20 | all | y | (ไม่ส่ง) |
@@ -500,6 +505,8 @@ https://<โดเมนบอท>/api/browse?cn=<หมวด>&p=<หน้า 
 | `MAX_RESULTS` | | `10` | จำนวนการ์ด |
 | `CALLNO_MAX_PAGES` | | `3` | หน้าที่สแกนเมื่อค้นหมวด |
 | `CALLNO_QUERY_MAP` | | `{"นว":"SU นวนิยาย"}` | หมวด → คำค้น (JSON) |
+| `GENRE_MAP` | | `{"มังงะ":"กต","นิยาย":"นว",…}` | คำประเภทหนังสือ → หมวด (JSON) |
+| `EDS_SORT` | | `date` | การเรียงผล: `date` ใหม่ก่อน, `relevance`, `date2` เก่าก่อน |
 | `TYPO_MAP` | | (ในโค้ด) | คำสะกดผิดเพิ่มเติม (JSON) |
 | `EDS_UI_SEARCH_URL` | | | แม่แบบลิงก์ดูเพิ่มเติม (มี `{q}`) |
 | `DRY_RUN` | | `0` | `1` = ไม่ส่งไป LINE |

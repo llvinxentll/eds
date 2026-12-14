@@ -7,7 +7,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({
       ok: true,
       service: "EDS-LINE webhook",
-      version: "0.5.4",
+      version: "0.5.5",
       configured: {
         LINE_CHANNEL_SECRET: !!CFG.lineSecret,
         LINE_CHANNEL_ACCESS_TOKEN: !!CFG.lineToken,
@@ -21,6 +21,7 @@ module.exports = async (req, res) => {
       authtype: CFG.authtype,
       baseUrl: CFG.baseUrl,
       scopes: Object.keys(require("../lib").SCOPES),
+      sort: CFG.sort,
     });
   }
   const chunks = [];
