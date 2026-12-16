@@ -395,6 +395,29 @@ https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&typ
 
 ตั้ง `EDS_UI_SEARCH_URL` (มี `{q}` แทนคำค้น) เพื่อใช้ลิงก์รูปแบบอื่นแทนได้ เช่น EBSCO Research (`https://research.ebsco.com/c/<code>/search/results?q={q}`)
 
+### 8.2.1 ลิงก์หน้า EBSCO Research (research.ebsco.com) — ทดสอบ 16 ธ.ค. 2569
+
+หน้าใหม่ของ EDS สั่งเรียงปีใหม่ล่าสุดก่อนได้ทาง URL ตัวอย่างโค้ดสร้างลิงก์: [`line-bot/examples/research-link.js`](../line-bot/examples/research-link.js)
+
+```
+https://research.ebsco.com/c/gaopen/search/results?q=<คำค้น>&limiters=FC%3AY&facetFilter=sourceTypes%3ANDMwQks%3D&searchMode=all&sort=date%3Adesc
+```
+
+| พารามิเตอร์ | ค่า | หมายเหตุ |
+|---|---|---|
+| `q` | คำค้นเดียวกับ API เช่น `กต NOT (TI กต OR AU กต OR SU กต)` | |
+| `limiters` | `FC%3AY` หนังสือ, `FC1%3AY` TUDC, `RV%3AY` บทความ | **ห้ามมี `+` หรือช่องว่างต่อท้าย** (`FC%3AY+` = `"FC:Y "` ตัวกรองไม่ทำงาน ได้บทความ ThaiJo ปนมา); หลายค่าคั่นด้วย `%2C` |
+| `facetFilter` | `sourceTypes%3ANDMwQks%3D` | Source Type = Books — `FC:Y` บนหน้านี้รวมดัชนีวารสาร (TUIDX) มาด้วย |
+| `searchMode` | `all` | ให้ NOT/OR ทำงาน |
+| `sort` | `date%3Adesc` | ใหม่ล่าสุดก่อน (`relevance` = ค่าเริ่มต้น) |
+
+| ทดสอบ | ผล |
+|---|---|
+| `กต NOT (…)` + `limiters=FC%3AY+` (มี + เกิน) | 901 รายการ อันดับ 1 เป็นบทความ ThaiJo, เรียง Relevance |
+| `กต NOT (…)` + ลิงก์ที่ถูกต้อง | 873 รายการ หมวด กต ทั้ง 10 อันดับแรก ปี 2026 ก่อน |
+| `SU นวนิยาย` + ลิงก์ที่ถูกต้อง | 22,654 รายการ ปี 2026 ทั้ง 10 อันดับแรก เลขหมู่ นว (มี `Fic` นิยายภาษาอังกฤษปน) |
+| `การตลาดดิจิทัล` + `limiters=FC1%3AY` | 54 รายการ TUDC เรียงใหม่ก่อน |
+
 ### 8.3 DOI
 
 ```
