@@ -8,6 +8,7 @@
 
 | สารบัญ | |
 |---|---|
+| [0. สรุปสำหรับผู้พัฒนา](#0-สรุปสำหรับผู้พัฒนา-การเข้าใช้--การค้นหา--การจัดหมวดหมู่) | **การเข้าใช้ · การค้นหา · การจัดหมวดหมู่ · ลิงก์ · เช็กลิสต์** — อ่านส่วนนี้ก่อน |
 | [1. ภาพรวมการทำงาน](#1-ภาพรวมการทำงาน) | ลำดับตั้งแต่ผู้ใช้พิมพ์จนได้การ์ด |
 | [2. โหมดการค้นหา (Search mode)](#2-โหมดการค้นหา-search-mode) | ผู้ใช้พิมพ์อะไร → ค้นแบบไหน → ส่งอะไรให้ EDS |
 | [3. การเรียก EDS API](#3-การเรียก-eds-api) | URL และพารามิเตอร์จริงของแต่ละโหมด |
@@ -19,6 +20,315 @@
 | [9. ข้อจำกัดที่รู้แล้ว](#9-ข้อจำกัดที่รู้แล้ว) | |
 
 เอกสารละเอียดเพิ่มเติม: [docs/SEARCH-MODES.md](docs/SEARCH-MODES.md) · [docs/EDS-API.md](docs/EDS-API.md) · [docs/SETUP.md](docs/SETUP.md) · [docs/TEST-RESULTS.md](docs/TEST-RESULTS.md)
+
+---
+
+## 0. สรุปสำหรับผู้พัฒนา: การเข้าใช้ · การค้นหา · การจัดหมวดหมู่
+
+ส่วนนี้สรุปทุกอย่างที่ต้องทำให้ผลค้นออกมาเหมือนบอทของหอสมุด (ตรงกับไฟล์ Word สรุป) ส่วนที่ 1–9 ด้านล่างเป็นรายละเอียดเชิงลึก
+
+> **5 ข้อหลัก**
+> 1. **ล้างคำค้นก่อนส่ง** — ตัด "หา", "หนังสือ", "ให้หน่อย", "อาจารย์" ฯลฯ ออก
+> 2. **ใช้ `searchmode=all` ก่อนเสมอ** — ใช้ `any` เฉพาะเมื่อ `all` ได้ 0 และคำค้นมีหลายคำ
+> 3. **คำประเภทหนังสือต้องแปลงเป็นหมวดก่อนค้น** — `มังงะ` → `กต`, `นิยาย` → `นว`
+> 4. **เรียงปีพิมพ์ใหม่ล่าสุดก่อน** — API ส่ง `sort=date`, ลิงก์ส่ง `sort=date%3Adesc`
+> 5. **ลิงก์ดูเพิ่มเติม** — `limiters=FC%3AY` **ห้ามมี `+` ต่อท้าย** และลิงก์ต้องอยู่บรรทัดเดียว
+
+### 0.1 การเข้าใช้ (Access)
+
+มี 3 ชั้นที่ต้องตั้งค่า:
+
+| ชั้น | ใครเข้า | ใช้อะไร | ได้จากไหน |
+|---|---|---|---|
+| ① บอท → EDS API | เซิร์ฟเวอร์ของบอท | `EDS_USER_ID`, `EDS_PASSWORD`, `EDS_PROFILE` | EBSCO / ผู้ดูแล EBSCOadmin ของหอสมุด |
+| ② LINE → บอท | LINE Platform | `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN` | LINE Developers Console → Messaging API |
+| ③ ผู้ใช้ → หน้า EDS | ผู้ใช้ที่กดลิงก์ในการ์ด | OpenAthens ของ มธ. (บัญชีเดียวกับ TU WiFi) | ลิงก์ที่มี `custid=s4775581&authtype=shib` หรือหน้า research.ebsco.com |
+
+ค่าในชั้น ① และ ② เป็นความลับ เก็บใน environment variable ของเซิร์ฟเวอร์เท่านั้น **ห้ามใส่ในโค้ดหรือ commit ขึ้น Git** (ดู `line-bot/.env.example`)
+
+#### ① บอทเข้าใช้ EDS API
+
+ขอ token 2 ตัว แล้วแนบไปกับทุกคำขอค้น
+
+```http
+POST https://eds-api.ebscohost.com/authservice/rest/uidauth
+Content-Type: application/json
+
+{ "UserId": "<EDS_USER_ID>", "Password": "<EDS_PASSWORD>", "InterfaceId": "line-oa-bot" }
+→ { "AuthToken": "AFkx…", "AuthTimeout": "1800" }          อายุ 30 นาที
+```
+
+```http
+GET https://eds-api.ebscohost.com/edsapi/rest/CreateSession?profile=<EDS_PROFILE>&guest=n
+x-authenticationToken: <AuthToken>
+→ { "SessionToken": "c2a1…" }
+```
+
+ทุกคำขอ Search ต่อจากนี้แนบ header:
+
+```http
+x-authenticationToken: <AuthToken>
+x-sessionToken: <SessionToken>
+```
+
+| เรื่อง | วิธีที่บอททำ |
+|---|---|
+| เก็บ token | เก็บในหน่วยความจำ ใช้ซ้ำทุกการค้น ไม่ขอใหม่ทุกข้อความ |
+| ขอใหม่เมื่อไร | เหลืออายุน้อยกว่า 60 วินาที หรือ EDS ตอบ error `104` `105` `108` `109` `113` (token/session หมดอายุ) → ขอใหม่แล้วลองซ้ำ 1 ครั้ง |
+| `guest=n` | ผู้ใช้ที่ยืนยันแล้ว เห็นระเบียนครบทุกฐาน |
+
+#### ② LINE ส่งข้อความเข้าบอท
+
+- ตั้ง Webhook URL ใน LINE Developers Console เป็น `https://<โดเมนบอท>/api/webhook` และเปิด "Use webhook"
+- ทุกคำขอจาก LINE มี header `X-Line-Signature` บอทต้องตรวจด้วย HMAC-SHA256 ของ body ด้วย Channel secret (เข้ารหัส base64) ถ้าไม่ตรงตอบ `401`
+- ตอบกลับด้วย Reply API ภายในประมาณ 1 นาที (`replyToken` หมดอายุ) และไม่นับโควตาข้อความ
+
+```http
+POST https://api.line.me/v2/bot/message/reply
+Authorization: Bearer <LINE_CHANNEL_ACCESS_TOKEN>
+{ "replyToken": "…", "messages": [ { "type": "text", … }, { "type": "flex", … } ] }
+```
+
+#### ③ ผู้ใช้เปิดลิงก์จากการ์ด
+
+| ลิงก์ | การเข้าใช้ |
+|---|---|
+| ดูรายละเอียด: `<PLink>&custid=s4775581&authtype=shib` | นอกเครือข่าย มธ. → หน้า OpenAthens ของ มธ. → เข้าหน้ารายละเอียด · ไม่มี 2 ค่านี้ → ไปหน้า Login กลางของ EBSCO |
+| ดูเพิ่มเติม: `search.ebscohost.com/login.aspx?…&custid=s4775581&authtype=shib` | เหมือนด้านบน |
+| ดูเพิ่มเติม: `research.ebsco.com/c/gaopen/…` | เปิดดูผลค้นได้ทันที หน้าเว็บมีแถบให้ log in ผ่าน OpenAthens (บัญชี TU WiFi) เมื่อใช้งานนอกเครือข่าย |
+| TUDC ฉบับเต็ม / DOI | เปิดได้ทันที ไม่ต้อง log in (ขึ้นกับสิทธิ์ของแต่ละแหล่ง) |
+
+### 0.2 การค้นหา (Search)
+
+#### ขั้นตอน
+
+```
+ข้อความผู้ใช้
+  ① เลือกแหล่ง (หนังสือ / TUDC / บทความ / ทั้งหมด)       → limiter
+  ② ล้างคำค้น                                            → คำค้นสะอาด
+  ③ แยกรูปแบบ: ค้นตามช่อง / ค้นตามหมวด (ข้อ 0.3) / คำสำคัญ
+  ④ เรียก Search ด้วย searchmode=all, sort=date
+  ⑤ ได้ 0 → ลองคำที่ EDS แนะนำ → ถ้ามีหลายคำ ลอง searchmode=any
+  ⑥ ตัดเล่มซ้ำ เลือก 10 เล่มแรก → การ์ด + ลิงก์ดูเพิ่มเติม
+```
+
+#### ① แหล่งที่ค้น
+
+| ผู้ใช้พิมพ์ | แหล่ง | `limiter` (API) | `limiters` (ลิงก์ research) |
+|---|---|---|---|
+| (ไม่ระบุ) / `หนังสือ:` | หนังสือในห้องสมุด (TULIP) | `FC:y` | `FC%3AY` |
+| `TUDC` / `วิทยานิพนธ์` / `คลังดิจิทัล` | TU Digital Collections | `FC1:y` | `FC1%3AY` |
+| `บทความ:` / `วารสาร` / `งานวิจัย` | บทความ peer reviewed | `RV:y` | `RV%3AY` |
+| `ทั้งหมด:` / `ฐานข้อมูล` | ทุกแหล่ง | ไม่ส่ง | ไม่ส่ง |
+
+#### ② ล้างคำค้น
+
+EDS ค้นทุกคำที่ส่งไป ถ้าส่งทั้งประโยค คำว่า "หา" "หนังสือ" จะถูกนับเป็นคำที่ต้องเจอด้วย ทำให้ได้ 0 รายการ
+
+| ผู้ใช้พิมพ์ | ส่งให้ EDS |
+|---|---|
+| `หาหนังสือ ai ให้หน่อย` | `ai` |
+| `หาหนังสือมังงะ` / `อยากได้มังงะ` / `หามังงะ` | `มังงะ` → แปลงเป็นหมวด กต (ข้อ 0.3) |
+| `หานิยาย` | `นิยาย` → แปลงเป็นหมวด นว |
+| `หาหนังสือของอาจารย์ ไผทชิต เอกจริยกร` | `ไผทชิต เอกจริยกร` |
+| `หา กต  ให้ที` | `กต` |
+| `ช่วยหาบทความ ESG ด้วยครับ` | `ESG` (แหล่ง = บทความ) |
+
+คำที่ตัด — ต้นประโยค: `หา` `ค้น` `ค้นหา` `ขอ` `อยากได้` `อยากหา` `อยากอ่าน` `ต้องการ` `ช่วย` `ที่หอสมุดมี` `หนังสือ(เรื่อง/เกี่ยวกับ/ของ/หมวด)` `บทความ` `อีบุ๊ก` `อาจารย์` `ศ.` `รศ.` `ผศ.` `ดร.` · ท้ายประโยค: `ไหม` `มั้ย` `บ้าง` `หน่อย` `ให้หน่อย` `ให้` `ด้วย` `ครับ` `ค่ะ` `คะ` `นะ` `จ้า` `ที` และรวมช่องว่างซ้อนเป็นช่องเดียว
+
+#### ③ ค้นตามช่อง
+
+| ผู้ใช้พิมพ์ | query ที่ส่ง |
+|---|---|
+| `ชื่อเรื่อง นววิถี` | `TI นววิถี` |
+| `ผู้แต่ง ว.วินิจฉัยกุล` | `AU ว.วินิจฉัยกุล` |
+| `หัวเรื่อง นวนิยายไทย` | `SU นวนิยายไทย` |
+| `คำสำคัญ FoMO` | `TX FoMO` |
+| `ISBN 978-616-18-4909-2` หรือตัวเลข 10/13 หลัก | `IB 9786161849092` |
+
+#### ④–⑤ searchmode: `all` กับ `any`
+
+| searchmode | ความหมาย | ใช้เมื่อ |
+|---|---|---|
+| `all` | ต้องมี**ทุกคำ** ผลน้อยแต่ตรง | ค่าหลัก ทุกการค้นเริ่มที่นี่ |
+| `any` | มี**คำใดคำหนึ่ง**ก็พอ ผลเยอะแต่ปน | แผนสำรอง เมื่อ `all` ได้ 0 **และ**คำค้นมีช่องว่าง |
+
+```
+Search (all, autocorrect=y, autosuggest=y)
+  ├─ ได้ ≥ 1 → แสดงผล
+  └─ ได้ 0
+       ├─ EDS แนะนำคำสะกด (AutoSuggestedTerms) → Search คำนั้น (all)
+       └─ ยังได้ 0 และมีหลายคำ → Search (any) + แจ้ง "ไม่พบผลที่ตรงทุกคำ แสดงผลที่ตรงบางคำ"
+```
+
+- ภาษาไทยที่พิมพ์ติดกัน เช่น `การตลาดดิจิทัล` EDS นับเป็น 1 คำ ใช้ all หรือ any ได้ผลเท่ากัน
+- **ห้ามใช้ `any` กับคำค้นที่มี `NOT` / `OR`** (การค้นหมวดในข้อ 0.3) เพราะ any ไม่อ่านเป็นคำสั่ง
+- ตัวอย่างจริง: `Community-led organizations` → `all` ได้ 0 → `any` ได้ 9,312 รายการ
+
+```http
+GET https://eds-api.ebscohost.com/edsapi/rest/Search?query=Community-led%20organizations&searchmode=all&sort=date&resultsperpage=20&pagenumber=1&view=brief&includefacets=n&highlight=n&autosuggest=y&autocorrect=y&limiter=FC:y
+GET https://eds-api.ebscohost.com/edsapi/rest/Search?query=Community-led%20organizations&searchmode=any&sort=date&resultsperpage=20&pagenumber=1&view=brief&includefacets=n&highlight=n&autosuggest=n&autocorrect=n&limiter=FC:y
+```
+
+#### การเรียงผล
+
+| ที่ไหน | ส่งค่า | ผลทดสอบ |
+|---|---|---|
+| EDS API (การ์ดในแชท) | `sort=date` (ตั้งได้ที่ `EDS_SORT`) | หมวด กต: ปี 2026 → 2024 ตรงหมวด 100/100 |
+| ลิงก์ research.ebsco.com | `sort=date%3Adesc` | หน้าเว็บแสดง "Date newest" |
+
+ค่าอื่น: `relevance` (ค่าเริ่มต้นของ EDS), `date2` (เก่าก่อน)
+
+### 0.3 การจัดหมวดหมู่ (ค้นตามหมวดเลขหมู่)
+
+#### ปัญหา
+
+หนังสือมังงะลงเลขหมู่ไว้ที่ **กต** (เช่น `กต .ช785`) แต่ชื่อเรื่องส่วนใหญ่ไม่มีคำว่า "มังงะ" และ **EDS ไม่มีช่องค้นเลขหมู่** (`CN:กต` ได้ 0) ถ้าส่งคำว่า มังงะ ไปตรง ๆ จะได้แค่เล่มที่ชื่อเรื่องมีคำนี้
+
+| คำค้นที่ส่ง (limiter `FC:y`) | จำนวนผล | ตรงหมวด กต ไหม |
+|---|---|---|
+| `มังงะ` | 47 | ไม่ — เป็นชื่อเรื่องที่มีคำว่ามังงะ |
+| `กต` | 906 | 20 อันดับแรกไม่ใช่หมวด กต (เช่น *กตปุญฺโญนุสรณ์* เลขหมู่ BQ954) |
+| `กต NOT (TI กต OR AU กต OR SU กต)` | 870 | **ใช่** — 100 เล่มแรกเป็นหมวด กต ทั้งหมด |
+
+เหตุที่สูตรนี้ได้ผล: รหัสหมวด (เช่น "กต") อยู่ในช่องหมายเหตุ (Note) และเลขหมู่ของระเบียน จึงค้นเจอด้วยคำค้นทั่วไป ส่วน `NOT (TI … OR AU … OR SU …)` ตัดเล่มที่มีคำนี้เป็นส่วนหนึ่งของชื่อเรื่อง ผู้แต่ง หรือหัวเรื่องออก
+
+#### ขั้นที่ 1 — แปลงคำที่ผู้ใช้พิมพ์เป็นรหัสหมวด
+
+| ผู้ใช้พิมพ์ | ตีความเป็น |
+|---|---|
+| `มังงะ` `การ์ตูน` `การ์ตูนญี่ปุ่น` `manga` `comic` `comics` (คำเดียว) | หมวด `กต` |
+| `นิยาย` `นวนิยาย` `novel` `novels` (คำเดียว) | หมวด `นว` |
+| รหัสหมวดไทย 1–3 ตัว เช่น `กต`, `นว` | หมวดนั้น |
+| เลขหมู่ LC ที่มีตัวเลข เช่น `QA76` · อักษรอังกฤษล้วนต้องมีคำนำหน้า เช่น `หมวด Q` (กันไม่ให้ `AI`, `ESG` ถูกตีเป็นหมวด) | หมวด `QA76` / `Q` |
+| เลขหมู่ LC เช่น `HF5415.1265` | หมวด `HF5415.1265` |
+| เลขหมู่เต็ม เช่น `นว .ม736` | ทั้งหมวด นว แล้วกรองเฉพาะเลขหมู่ที่ขึ้นต้นตรงกัน |
+| คำประเภทที่มีคำอื่นต่อ เช่น `นิยายแฟนตาซี`, `มังงะโคนัน` | **ไม่ใช่หมวด** — ค้นเป็นคำสำคัญตามปกติ |
+
+ตาราง คำ → หมวด แก้หรือเพิ่มได้ที่ `GENRE_MAP` (JSON) เช่น `{"เรื่องสั้น":"รส"}`
+
+#### ขั้นที่ 2 — สร้างคำค้นของหมวด
+
+```
+หมวดที่ตั้งไว้ใน CALLNO_QUERY_MAP → ใช้ค่านั้น       นว → SU นวนิยาย
+หมวดอื่น → <รหัส> NOT (TI <รหัส> OR AU <รหัส> OR SU <รหัส>)
+                                                     กต → กต NOT (TI กต OR AU กต OR SU กต)
+                                                     QA76 → QA76 NOT (TI QA76 OR AU QA76 OR SU QA76)
+```
+
+#### ขั้นที่ 3 — เรียก API แล้วกรองเลขหมู่อีกชั้น
+
+```http
+GET https://eds-api.ebscohost.com/edsapi/rest/Search
+    ?query=กต NOT (TI กต OR AU กต OR SU กต)      ← เข้ารหัส URL ก่อนส่ง
+    &searchmode=all                                ← ห้าม any
+    &sort=date
+    &resultsperpage=100&pagenumber=1               ← ไม่ครบ 10 เล่ม ดึงหน้า 2, 3 ต่อ
+    &view=brief&includefacets=n&highlight=n
+    &autosuggest=n&autocorrect=n                   ← ปิด ไม่ให้ EDS แก้คำ "กต"
+    &limiter=FC:y
+```
+
+อ่านเลขหมู่จาก `Records[].Holdings[0].HoldingSimple.CopyInformationList[0].ShelfLocator` แล้วเก็บเฉพาะเล่มที่ตรง:
+
+| รหัสหมวด | ตัวถัดไปต้องเป็น | เก็บ ✓ | ทิ้ง ✗ |
+|---|---|---|---|
+| ลงท้ายด้วยตัวอักษร (`กต`, `นว`, `Q`) | ช่องว่าง จุด หรือตัวเลข | `กต .ช785`, `กต.45`, `Q335` | `กตญ 10`, `QA76` |
+| ลงท้ายด้วยตัวเลข (`QA76`) | ช่องว่างหรือจุด | `QA76 .C27`, `QA76.73` | `QA765` |
+| เลขหมู่เต็ม (`นว .ม736`) | เทียบแบบไม่สนช่องว่าง/ตัวพิมพ์ | `นว .ม736น65อ43 2555` | — |
+
+#### โค้ดตัวอย่าง
+
+```js
+const GENRE = {
+  "มังงะ": "กต", "การ์ตูน": "กต", "การ์ตูนญี่ปุ่น": "กต", "manga": "กต", "comic": "กต", "comics": "กต",
+  "นิยาย": "นว", "นวนิยาย": "นว", "novel": "นว", "novels": "นว",
+};
+const CLASS_QUERY = { "นว": "SU นวนิยาย" };
+const callNoQuery = (code) => CLASS_QUERY[code] || `${code} NOT (TI ${code} OR AU ${code} OR SU ${code})`;
+
+async function searchByClass(word) {                     // "มังงะ"
+  const code = GENRE[word.trim().toLowerCase()];         // "กต"
+  if (!code) return null;                                // ไม่ใช่คำประเภท → ค้นคำสำคัญตามปกติ
+  const query = callNoQuery(code);
+  const match = new RegExp(`^${code}(?=[\\s.\\d]|$)`);
+  const books = [];
+  for (let page = 1; page <= 3 && books.length < 10; page++) {
+    const res = await edsSearch(query, { searchmode: "all", sort: "date", resultsperpage: 100, pagenumber: page,
+      view: "brief", autocorrect: "n", autosuggest: "n", limiter: "FC:y" });
+    for (const r of res.SearchResult.Data.Records || []) {
+      const callNo = r.Holdings?.[0]?.HoldingSimple?.CopyInformationList?.[0]?.ShelfLocator || "";
+      if (match.test(callNo.trim())) books.push(r);
+      if (books.length >= 10) break;
+    }
+  }
+  return { code, query, books };
+}
+```
+
+โค้ดจริง: [`line-bot/lib.js`](line-bot/lib.js) — `GENRE`, `callNoQuery`, `searchByCallNo`, `callNoMatcher`
+
+#### ผลทดสอบ (API, `sort=date`)
+
+| ผู้ใช้พิมพ์ | query | ผล |
+|---|---|---|
+| `หาหนังสือมังงะ` | `กต NOT (TI กต OR AU กต OR SU กต)` | 870 รายการ · 10 เล่มแรกเป็น กต ปี 2026 ก่อน |
+| `หานิยาย` | `SU นวนิยาย` | 21,502 รายการ · 97/100 เลขหมู่ นว ปี 2026 ก่อน |
+| `หา กต` | `กต NOT (…)` | 10 เล่ม จากการสแกน 100 ระเบียน (≈1 วินาที) |
+
+### 0.4 ลิงก์ "ดูเพิ่มเติม" ไปหน้า EDS
+
+ใช้คำค้น**เดียวกับที่ส่ง API** หน้าเว็บจะได้ตรงกับการ์ดในแชท
+
+#### แบบ research.ebsco.com (แนะนำ — สั่งเรียงปีใหม่ก่อนได้)
+
+ลิงก์ต้อง**อยู่บรรทัดเดียว** ไม่มีช่องว่างหรือขึ้นบรรทัดใหม่ คลิกทดสอบได้:
+
+- มังงะ (กต) — 873 รายการ หมวด กต ทั้งหมด ปี 2026 ก่อน
+  `https://research.ebsco.com/c/gaopen/search/results?q=%E0%B8%81%E0%B8%95+NOT+%28TI+%E0%B8%81%E0%B8%95+OR+AU+%E0%B8%81%E0%B8%95+OR+SU+%E0%B8%81%E0%B8%95%29&limiters=FC%3AY&facetFilter=sourceTypes%3ANDMwQks%3D&searchMode=all&sort=date%3Adesc`
+- นิยาย (นว) — 22,654 รายการ ปี 2026 ก่อน
+  `https://research.ebsco.com/c/gaopen/search/results?q=SU+%E0%B8%99%E0%B8%A7%E0%B8%99%E0%B8%B4%E0%B8%A2%E0%B8%B2%E0%B8%A2&limiters=FC%3AY&facetFilter=sourceTypes%3ANDMwQks%3D&searchMode=all&sort=date%3Adesc`
+
+| พารามิเตอร์ | ค่า | หมายเหตุ |
+|---|---|---|
+| `q` | คำค้นเดียวกับ API (เข้ารหัส URL: ช่องว่าง `+`, `(` `%28`, `)` `%29`) | |
+| `limiters` | `FC%3AY` หนังสือ · `FC1%3AY` TUDC · `RV%3AY` บทความ | **ห้ามมี `+` หรือช่องว่างต่อท้าย** · หลายค่าคั่นด้วย `%2C` |
+| `facetFilter` | `sourceTypes%3ANDMwQks%3D` | เฉพาะหนังสือ (ใส่เมื่อค้นหมวด) เพราะ `FC` บนหน้านี้รวมดัชนีวารสาร มธ. มาด้วย |
+| `searchMode` | `all` | ให้ `NOT` / `OR` ทำงาน |
+| `sort` | `date%3Adesc` | ปีใหม่ล่าสุดก่อน |
+
+> ⚠️ **ข้อผิดพลาดที่พบ:** `limiters=FC%3AY+&q=…` — `+` ใน URL แปลว่าช่องว่าง ค่าจึงเป็น `"FC:Y "` ตัวกรองไม่ทำงาน ได้ 901 รายการ อันดับ 1 เป็นบทความวารสาร ThaiJo และเรียงแบบ Relevance
+>
+> ควรสร้างลิงก์ด้วยฟังก์ชันเข้ารหัส URL (เช่น `URLSearchParams`) แทนการต่อข้อความเอง — ตัวอย่าง: [`line-bot/examples/research-link.js`](line-bot/examples/research-link.js)
+
+```bash
+node line-bot/examples/research-link.js มังงะ
+node line-bot/examples/research-link.js นิยาย
+node line-bot/examples/research-link.js การตลาดดิจิทัล tudc
+```
+
+#### แบบ search.ebscohost.com (ที่บอทใช้อยู่ใน v0.5.5)
+
+```
+https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&type=0&custid=s4775581&authtype=shib&cli0=FC&clv0=Y&bquery=<คำค้นเดียวกับ API>
+```
+
+เข้าผ่าน OpenAthens ได้ แต่ยังไม่พบพารามิเตอร์สั่งเรียงปีใหม่ก่อน (หน้า EDS จะเรียงตามความเกี่ยวข้อง) รายละเอียดข้อ 6.4
+
+### 0.5 เช็กลิสต์: ทำแล้วผลจะเหมือนของหอสมุด
+
+- [ ] เก็บ `EDS_USER_ID` / `EDS_PASSWORD` / `EDS_PROFILE` / ค่าของ LINE ใน environment ไม่ใส่ในโค้ด
+- [ ] cache token และขอใหม่เมื่อ error 104/105/108/109/113
+- [ ] ตรวจ `X-Line-Signature` ทุกคำขอ
+- [ ] ล้างคำค้น (ตัด หา / หนังสือ / ให้หน่อย / อาจารย์ ฯลฯ) ก่อนส่ง
+- [ ] `searchmode=all` เป็นหลัก ใช้ `any` เฉพาะเมื่อ all ได้ 0 และมีหลายคำ
+- [ ] แปลง มังงะ/การ์ตูน → กต และ นิยาย → นว ก่อนค้น
+- [ ] หมวด กต ใช้ `กต NOT (TI กต OR AU กต OR SU กต)` · หมวด นว ใช้ `SU นวนิยาย`
+- [ ] ค้นหมวด: ดึง 100/หน้า ปิด autocorrect แล้วกรองด้วย `ShelfLocator`
+- [ ] ส่ง `sort=date` (API) และ `sort=date%3Adesc` (ลิงก์)
+- [ ] ส่ง `limiter=FC:y` สำหรับหนังสือ (`FC1:y` TUDC, `RV:y` บทความ)
+- [ ] ลิงก์รายละเอียดเติม `&custid=s4775581&authtype=shib`
+- [ ] ลิงก์ดูเพิ่มเติม: บรรทัดเดียว `limiters=FC%3AY` ไม่มี `+` ต่อท้าย และใส่ `facetFilter` Books เมื่อค้นหมวด
 
 ---
 
@@ -463,6 +773,10 @@ https://search.ebscohost.com/login.aspx?direct=true&site=eds-live&scope=site&typ
 | เดียวกัน เรียงเก่า→ใหม่ หน้า 1 | 870 | 88/100 (12 รายการเก่าที่มีคำว่า กต ในช่องอื่น) |
 
 บอทใช้คำค้นเดียวกันนี้สแกนหาการ์ด 10 ใบด้วย ลำดับในการ์ดจึงตรงกับหน้า EDS ส่วน `นว` ใช้ `SU นวนิยาย` (ตั้งใน `CALLNO_QUERY_MAP`) และหมวดอื่นที่อยากกำหนดคำค้นเองก็เพิ่มในตัวแปรนี้ได้
+
+#### 6.4.2 ลิงก์แบบ research.ebsco.com
+
+สั่งเรียงปีใหม่ก่อนได้ และกรองเฉพาะหนังสือได้ ดูสูตร ตัวอย่างลิงก์ที่ทดสอบแล้ว และข้อผิดพลาด `+` ต่อท้ายที่ [ข้อ 0.4](#04-ลิงก์-ดูเพิ่มเติม-ไปหน้า-eds)
 
 ### 6.5 หน้ารายการตามหมวด (ทางเลือก)
 
