@@ -4,6 +4,8 @@
 
 เอกสารนี้เป็นสเปกของเวอร์ชัน **0.5.5** ที่ทดสอบกับ LINE OA และ EDS API จริงแล้ว (14 ธ.ค. 2569) รายละเอียด EDS API ทั้งหมด (endpoint, พารามิเตอร์, ความสามารถของ profile, โครงสร้าง response, error, เพดาน) อยู่ที่ [docs/EDS-API.md](docs/EDS-API.md) ทุกตัวอย่างในเอกสารมาจากข้อมูลจริงของหอสมุด มธ.
 
+> 📄 สรุปภาษาไทยแบบอ่านง่ายสำหรับบริษัท (Word): [docs/สรุปการค้นหาด้วย-EDS-API.docx](docs/%E0%B8%AA%E0%B8%A3%E0%B8%B8%E0%B8%9B%E0%B8%81%E0%B8%B2%E0%B8%A3%E0%B8%84%E0%B9%89%E0%B8%99%E0%B8%AB%E0%B8%B2%E0%B8%94%E0%B9%89%E0%B8%A7%E0%B8%A2-EDS-API.docx) · ตัวอย่างสร้างลิงก์ research.ebsco.com: [line-bot/examples/research-link.js](line-bot/examples/research-link.js)
+
 | สารบัญ | |
 |---|---|
 | [1. ภาพรวมการทำงาน](#1-ภาพรวมการทำงาน) | ลำดับตั้งแต่ผู้ใช้พิมพ์จนได้การ์ด |
